@@ -6,7 +6,7 @@ to the generic x64 build so AVX2 is not required.
 
 ## Run the app
 
-Launch `dist/ChessSparring.exe`. Manual opponent entry needs no Python
+Launch the included `starter.exe` in the repository root, or `dist/starter.exe` after building from source. Manual opponent entry needs no Python
 installation, engine download, or network connection. Optional screen reading
 uses a separately installed local Ollama server and vision model (see below).
 
@@ -156,7 +156,7 @@ version into a separate directory without replacing the running file.
 
 The script creates/reuses `.venv`, installs `requirements.txt`, downloads the
 pinned engine if absent, verifies Tk, runs regression tests, and creates
-`dist\ChessSparring.exe` with PyInstaller's `--onefile --windowed` mode. Build
+`dist\starter.exe` with PyInstaller's `--onefile --windowed` mode. Build
 dependencies need Internet on the first build. The official engine, embedded
 NNUE, license, exact matching Stockfish source archive, and hash manifest are
 included in the executable. One-file startup extracts these into a temporary
@@ -191,8 +191,8 @@ alone while it runs. It saves JSON evidence and PGNs in the specified folder.
 Run White and Black **sequentially**, as they use the same global hotkeys:
 
 ```bat
-dist\ChessSparring.exe --verify-package test-output\packaged-white white
-dist\ChessSparring.exe --verify-package test-output\packaged-black black
+dist\starter.exe --verify-package test-output\packaged-white white
+dist\starter.exe --verify-package test-output\packaged-black black
 ```
 
 Wait for the first pair of fixture windows to close before the second command.
