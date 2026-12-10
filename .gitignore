@@ -1,0 +1,12 @@
+.venv/
+.tools/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+games/
+test-output/
+engine/*.exe
+engine/*-source.zip
+engine/stockfish-windows-*.zip

@@ -1,0 +1,9 @@
+This project's original Python code and documentation are licensed under the
+GNU General Public License, version 3 or (at your option) any later version.
+
+The complete GPL v3 text is included in engine/Stockfish-COPYING.txt.
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.

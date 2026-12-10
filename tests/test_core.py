@@ -1,0 +1,95 @@
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+import chess
+import chess.engine
+import chess.pgn
+
+from sparring.core import GameSession, Settings, choose_move, engine_path, evaluation_text
+
+
+class RulesAndLogging(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+
+    def test_illegal_input_does_not_change_board_or_pgn(self):
+        game = GameSession(self.folder, chess.BLACK)
+        before = game.path.read_text()
+        for text in ('e2e5', 'garbage', '0000', 'e7e5'):
+            with self.assertRaises(ValueError):
+                game.parse_opponent(text)
+        self.assertEqual(game.board, chess.Board())
+        self.assertEqual(game.path.read_text(), before)
+
+    def test_full_game_and_pgn_replay(self):
+        game = GameSession(self.folder, chess.BLACK)
+        for index, text in enumerate(('f2f3', 'e7e5', 'g2g4', 'd8h4')):
+            move = game.parse_opponent(text) if index % 2 == 0 else chess.Move.from_uci(text)
+            game.push(move)
+            self.assertTrue(game.path.exists())
+            loaded = chess.pgn.read_game(io.StringIO(game.path.read_text()))
+            self.assertEqual(loaded.end().board().fen(), game.board.fen())
+        self.assertEqual(loaded.headers['Result'], '0-1')
+        self.assertEqual(loaded.headers['Termination'], 'checkmate')
+        game.finish('abandoned: stopped')
+        self.assertEqual(game.game.headers['Termination'], 'checkmate')
+
+    def test_turns_and_promotions(self):
+        game = GameSession(self.folder, chess.WHITE)
+        with self.assertRaisesRegex(ValueError, 'bot'):
+            game.parse_opponent('e2e4')
+        promotion = GameSession(self.folder, chess.BLACK,
+                                board=chess.Board('7k/4P3/8/8/8/8/8/K7 w - - 0 1'))
+        with self.assertRaises(ValueError):
+            promotion.parse_opponent('e7e8')
+        promotion.push(promotion.parse_opponent('e7e8n'))
+        self.assertEqual(promotion.board.piece_at(chess.E8).piece_type, chess.KNIGHT)
+
+    def test_castling_en_passant_and_draw(self):
+        game = GameSession(self.folder, chess.BLACK,
+                           board=chess.Board('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1'))
+        game.push(game.parse_opponent('e1g1'))
+        self.assertEqual(game.board.piece_at(chess.F1).piece_type, chess.ROOK)
+        game = GameSession(self.folder, chess.BLACK,
+                           board=chess.Board('7k/8/8/3pP3/8/8/8/K7 w - d6 0 1'))
+        game.push(game.parse_opponent('e5d6'))
+        self.assertIsNone(game.board.piece_at(chess.D5))
+        game = GameSession(self.folder, chess.BLACK)
+        for text in ('g1f3 g8f6 f3g1 f6g8 ' * 2).split():
+            game.push(chess.Move.from_uci(text))
+        self.assertEqual(game.game.headers['Result'], '1/2-1/2')
+
+    def test_unique_files_and_aborted_result(self):
+        one = GameSession(self.folder, chess.WHITE)
+        two = GameSession(self.folder, chess.WHITE)
+        one.finish('abandoned: stopped')
+        self.assertNotEqual(one.path, two.path)
+        loaded = chess.pgn.read_game(io.StringIO(one.path.read_text()))
+        self.assertEqual(loaded.headers['Result'], '*')
+        self.assertEqual(loaded.headers['Termination'], 'abandoned: stopped')
+
+    def test_settings_and_evaluation(self):
+        for elo in (1320, 2000, 3190):
+            self.assertEqual(Settings(elo).elo, elo)
+        for kwargs in ({'elo': 1319}, {'elo': 3191}, {'key_delay_ms': 0}, {'move_time': 0}):
+            with self.assertRaises(ValueError):
+                Settings(**kwargs)
+        self.assertEqual(evaluation_text(chess.engine.PovScore(chess.engine.Cp(50), chess.BLACK)),
+                         '-0.50 pawns (White POV)')
+        self.assertIn('Mate +2', evaluation_text(chess.engine.PovScore(chess.engine.Mate(2), chess.WHITE)))
+
+    @unittest.skipUnless(engine_path().is_file(), 'Stockfish not downloaded')
+    def test_live_engine_app_search_at_elo_limits(self):
+        board = chess.Board()
+        for elo in (1320, 2000, 3190):
+            result = choose_move(board, Settings(elo=elo, move_time=0.05))
+            self.assertIn(result.move, board.legal_moves)
+            self.assertIn('score', result.info)
+
+
+if __name__ == '__main__':
+    unittest.main()

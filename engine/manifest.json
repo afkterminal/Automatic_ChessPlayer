@@ -1,0 +1,8 @@
+{
+  "tag": "sf_17.1",
+  "binary_url": "https://github.com/official-stockfish/Stockfish/releases/download/sf_17.1/stockfish-windows-x86-64.zip",
+  "source_url": "https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_17.1.zip",
+  "archive_sha256": "8b5c6ebd90684ea0900729d955eb9a426557b5f88fa05772404ac7bbe8e9b5cb",
+  "exe_sha256": "55aa40c857de30b79dbe4f8e4c335ee2b23815cf2f100a6630d54761fcad3b85",
+  "source_sha256": "8176a590c66780132e3e62bafdde2f46612478af5f6143959792d2230917f828"
+}
