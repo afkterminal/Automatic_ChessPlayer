@@ -2,6 +2,8 @@
 setlocal
 cd /d "%~dp0"
 set "PYINSTALLER_CONFIG_DIR=%CD%\.tools\pyinstaller"
+set "DIST_DIR=dist"
+if not "%~1"=="" set "DIST_DIR=%~1"
 set "PYTHON_EXE="
 if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
 if defined PYTHON_EXE goto have_python
@@ -27,10 +29,10 @@ if not exist engine\stockfish.exe (
 if not exist engine\Stockfish-source.zip goto fail
 "%PYTHON_EXE%" -m unittest discover -s tests -v
 if errorlevel 1 goto fail
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --name ChessSparring --add-binary "engine\stockfish.exe;engine" --add-data "engine\Stockfish-COPYING.txt;engine" --add-data "engine\Stockfish-source.zip;engine" --add-data "engine\manifest.json;engine" --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." main.py
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --distpath "%DIST_DIR%" --name ChessSparring --add-binary "engine\stockfish.exe;engine" --add-data "engine\Stockfish-COPYING.txt;engine" --add-data "engine\Stockfish-source.zip;engine" --add-data "engine\manifest.json;engine" --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." main.py
 if errorlevel 1 goto fail
 echo.
-echo Built dist\ChessSparring.exe - includes Python, Tk, Stockfish, license and source.
+echo Built %DIST_DIR%\ChessSparring.exe - includes Python, Tk, Pillow, Stockfish, license and source.
 exit /b 0
 :fail
 echo.

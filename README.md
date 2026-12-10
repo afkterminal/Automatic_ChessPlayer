@@ -6,8 +6,9 @@ to the generic x64 build so AVX2 is not required.
 
 ## Run the app
 
-Launch `dist/ChessSparring.exe`. No Python installation, engine download, or
-network connection is needed to use the built executable.
+Launch `dist/ChessSparring.exe`. Manual opponent entry needs no Python
+installation, engine download, or network connection. Optional screen reading
+uses a separately installed local Ollama server and vision model (see below).
 
 1. Open your game and reset it to the standard initial chess position. Its move
    input must accept ordinary keyboard events such as `e2e4` followed by Enter.
@@ -22,6 +23,71 @@ network connection is needed to use the built executable.
 6. After each opponent move in your game, enter that move in the bot's window.
    For example `e7e5`. Illegal moves leave the position unchanged and request a
    corrected move. Only enter opponent moves; the bot records its own moves.
+
+Enable **Full-strength Stockfish** to remove the Elo limit. It sets
+`UCI_LimitStrength=false` and `Skill Level=20`; the Elo field is then ignored by
+Stockfish. The bot chooses its best move found within the configured thinking
+time, with one engine thread. Uncheck it to return to the adjustable training
+strength. The checkbox applies to the next search. Full-strength games omit a
+claimed numeric bot Elo; per-move PGN comments record the actual mode.
+
+## Automatic screen reading with local Ollama
+
+This mode sends images of your selected game's visible client area to a **local**
+Ollama vision model. It can attempt to read moving, rotating, or 3D boards without
+fixed square templates. Its accuracy depends on your game's camera, visible
+coordinates, piece graphics, occlusion, and model; arbitrary 3D recognition is
+not guaranteed. It has not yet been validated against your game's actual board.
+
+1. Install [Ollama for Windows](https://ollama.com/download/windows) and start its
+   app/server. Run `setup_vision.bat`, or run `ollama pull gemma3:4b` yourself.
+   This separate model download is approximately 3.4 GB and is not embedded in
+   the EXE. Hardware and model size affect inference speed; CPU inference can be
+   slow. You can select another installed image-capable model in the app.
+2. Reset both games to their initial position and select the correct bot side
+   and game window as usual. Full-strength mode is optional.
+3. Open **Vision settings / board crop**. The default URL is
+   `http://127.0.0.1:11434`, model `gemma3:4b`, interval 2 seconds. Only loopback
+   HTTP endpoints are accepted. Proxies and HTTP redirects are disabled.
+4. Optionally select the board in a preview of your game's window. Include the
+   entire board and its coordinate labels, allowing room for camera movement.
+   The crop is relative to the client area, so it follows window moves/resizes.
+   Use the whole game window if the board moves outside a small crop.
+5. Choose **Auto (visible coordinate labels)** for a rotating camera. The model
+   must be able to determine actual a–h/1–8 coordinates from the image; if labels
+   are absent, Auto is intentionally asked to report uncertainty. Use White or
+   Black at bottom only with a camera that stays in that orientation.
+6. Enable **Read opponent moves from screen (local Ollama)** and press **F8**.
+   Keep the game foreground, fully visible, and unobscured. The app verifies the
+   initial screen before allowing the bot's first move. Manual entry remains
+   available as a fallback.
+
+Ollama reports only a complete piece-placement FEN, not a move. The app checks
+the result against the tracked board and every legal opponent successor. Two
+separate captures/inferences must agree before a move is accepted. Castling,
+en passant, and underpromotions are matched through the complete board layout.
+Turn, castling rights, and move counters remain tracked by python-chess. Three
+invalid/uncertain readings without a confirmed position pause the app. Stop,
+pause, reset, or a changed board invalidate outstanding readings. Inference
+runs in a worker thread, so hotkeys and controls remain responsive.
+
+These checks reduce errors; they cannot rule out a model repeatedly hallucinating
+a legal successor. Start with supervised games. If the camera cannot show all
+pieces clearly, reset/synchronize and use manual entry. A wrong screen position
+is never accepted merely because the model called it confident. A game reset or
+multiple untracked moves must be resynchronized rather than inferred.
+
+Only the selected game client/crop is captured, while it is foreground. Images
+stay in memory and are sent to your local Ollama endpoint; screenshots are not
+written to PGNs or logs. Model/crop settings persist, but screen capture starts
+disabled on each app launch. PGNs identify moves detected through Ollama. The
+EXE includes Pillow for capture/preview; Ollama and its model are separate runtime
+requirements for screen mode. Manual mode still works without them.
+
+Ollama's [vision API](https://docs.ollama.com/capabilities/vision) accepts images,
+and its [structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+support JSON schemas. The default [Gemma 3 4B model](https://ollama.com/library/gemma3:4b)
+is image-capable; its smaller text-only variants are unsuitable.
 
 **F8** toggles start/pause globally, including while your game is focused. **F9**
 stops and saves the game; **New game** is required after stopping. Buttons provide
@@ -51,7 +117,8 @@ retried. The internal position advances only after Windows accepts the Enter
 event. Windows cannot confirm that your game processed it: if the game rejects
 or ignores a submitted move, stop and reset both games to avoid divergence.
 
-The app does not read the game screen or send a reset command to your game.
+The app reads the game screen only when you enable Ollama screen mode. It does
+not send a reset command to your game.
 Typing an opponent move into the bot does not type that move into your game.
 Pausing permits entering an opponent move, but the bot replies only when resumed.
 
@@ -83,6 +150,9 @@ Use 64-bit **Windows CPython 3.12+ with Tcl/Tk**, not MSYS2 Python. Run:
 ```bat
 build_exe.bat
 ```
+
+If an older EXE is still running, `build_exe.bat dist\vision` builds the new
+version into a separate directory without replacing the running file.
 
 The script creates/reuses `.venv`, installs `requirements.txt`, downloads the
 pinned engine if absent, verifies Tk, runs regression tests, and creates
@@ -147,7 +217,7 @@ rem Quick 20-game smoke match
 
 The supplied quick-match result was **7 wins, 6 draws, 7 losses (50%)** against
 2000-limited Stockfish, with all 20 games completed. See
-`test-output/strength/match_20261210_212148.json` and its PGN. This is consistent
+`validation/match_20261210_212148.json` and its PGN. This is consistent
 with equal strength under the tested settings. It does not establish an absolute
 2000 rating. Twenty games have substantial sampling uncertainty, and the quick
 50 ms move time differs from the app's default and Stockfish's calibration.
@@ -156,7 +226,7 @@ Stockfish describes `UCI_Elo` as an approximate target calibrated at 120s+1s,
 anchored to CCRL 40/4. See the
 [official UCI documentation](https://official-stockfish.github.io/docs/stockfish-wiki/UCI-&-Commands.html)
 and [FAQ](https://official-stockfish.github.io/docs/stockfish-wiki/Stockfish-FAQ.html).
-The app always enables `UCI_LimitStrength=true` and sets `UCI_Elo` explicitly.
+In Elo mode the app enables `UCI_LimitStrength=true` and sets `UCI_Elo` explicitly.
 Default match mode uses the calibration clock; fixed move time is an alternative
 for quicker functional testing. Ratings depend on hardware, version, time
 control, and opponent pool.
@@ -164,9 +234,18 @@ control, and opponent pool.
 ## Project files and licensing
 
 `sparring/app.py`: UI and state controller. `core.py`: chess rules, PGN and UCI.
-`windows.py`: window selection, SendInput and global hotkeys. `verify.py`: isolated
-keyboard integration fixture. `strength_test.py`: 20-game runner. `tools/`:
-engine download. `tests/`: rule and controller regressions.
+`windows.py`: window selection, SendInput and global hotkeys. `vision.py`:
+Ollama protocol, placement validation, legal successor matching, and consensus.
+`capture.py`: selected-window capture. `vision_ui.py`: crop/configuration and
+nonblocking screen-reading controller. `verify.py`: isolated keyboard fixture.
+`strength_test.py`: 20-game runner. `tests/`: rules, controller, live engine, and
+local HTTP protocol regressions. The HTTP test uses a fixture response; it does
+not measure a real vision model's accuracy.
+
+This repository stores source, licenses, engine download URLs/hash manifest,
+and validation PGNs. Large engine binaries and model files are not tracked.
+`build_exe.bat` fetches the pinned official engine and matching source before
+bundling them. GitHub Actions builds a Windows EXE artifact on pushes to `main`.
 
 Original source is GPL-3.0-or-later. Stockfish and python-chess are GPL software.
 See `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `engine/Stockfish-COPYING.txt`. When

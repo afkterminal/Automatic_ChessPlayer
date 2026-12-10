@@ -17,6 +17,11 @@ Tcl/Tk: https://www.tcl.tk/software/tcltk/license.html (BSD-style license).
 PyInstaller: https://pyinstaller.org/en/stable/license.html
 (GPL with the exception allowing distribution of bundled applications).
 
+Pillow: https://python-pillow.github.io/ (HPND license).
+
+Optional Ollama and vision models are separately installed, not redistributed
+in this app. Their upstream licenses and model terms apply to those downloads.
+
 PyInstaller collects Python package metadata and applicable runtime licenses
 inside the executable. The engine license and source are explicitly embedded.
 When redistributing this app, also provide all project source files and this

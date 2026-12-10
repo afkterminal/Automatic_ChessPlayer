@@ -6,16 +6,19 @@ import os
 from pathlib import Path
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 import chess
 
-from .core import GameSession, Settings, choose_move, data_root, evaluation_text
+from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
+from .vision import VisionSettings
+from .vision_ui import VisionControls
 from . import windows
 
 
-class App:
+class App(VisionControls):
     def __init__(self, root: tk.Tk, home: Path | None = None):
         self.root = root
         self.home = home or data_root()
@@ -39,6 +42,7 @@ class App:
         self.elo = tk.StringVar(value='2000')
         self.delay = tk.StringVar(value='80')
         self.think = tk.StringVar(value='1.0')
+        self.full_strength = tk.BooleanVar(value=False)
         self.color = tk.StringVar(value='White')
         self.status = tk.StringVar(value='Paused')
         self.chosen = tk.StringVar(value='Chosen move: —')
@@ -46,6 +50,7 @@ class App:
         self.path_text = tk.StringVar()
         self.fen = tk.StringVar()
         self.window_name = tk.StringVar()
+        self.init_vision()
         self.load_settings()
         self.build_ui()
         self.refresh_windows()
@@ -75,6 +80,9 @@ class App:
                      state='readonly', width=9).grid(row=1, column=1)
         ttk.Label(settings, text='Side applies on New game; settings apply on next search.').grid(
             row=1, column=2, columnspan=4, padx=8)
+        ttk.Checkbutton(settings, text='Full-strength Stockfish (ignores Elo limit)',
+                        variable=self.full_strength).grid(row=2, column=0, columnspan=6, sticky='w', padx=4)
+        self.build_vision_ui(outer)
         target = ttk.Frame(outer)
         target.pack(fill='x', pady=10)
         ttk.Label(target, text='Your game window:').pack(side='left')
@@ -116,7 +124,7 @@ class App:
 
     def settings(self):
         try:
-            return Settings(int(self.elo.get()), int(self.delay.get()), float(self.think.get()))
+            return Settings(int(self.elo.get()), int(self.delay.get()), float(self.think.get()), self.full_strength.get())
         except (TypeError, ValueError) as exc:
             raise ValueError(f'Invalid settings: {exc}') from None
 
@@ -127,13 +135,17 @@ class App:
             self.elo.set(str(settings.elo))
             self.delay.set(str(settings.key_delay_ms))
             self.think.set(str(settings.move_time))
+            self.full_strength.set(settings.full_strength)
             self.color.set('Black' if values.get('side') == 'Black' else 'White')
+            self.vision_settings = VisionSettings(**values.get('vision', {}))
+            # Screen capture always starts opt-in for the current launch.
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
     def save_settings(self):
         from dataclasses import asdict
-        values = {'engine': asdict(self.settings()), 'side': self.color.get()}
+        values = {'engine': asdict(self.settings()), 'side': self.color.get(),
+                  'vision': asdict(self.vision_settings)}
         (self.home / 'settings.json').write_text(json.dumps(values, indent=2))
 
     def refresh_windows(self):
@@ -170,9 +182,13 @@ class App:
             self.recovery = False
             self.stopped = False
             self.session = GameSession(self.home / 'games', self.color.get() == 'White', settings.elo)
+            self.session.game.headers['EngineStrength'] = strength_label(settings)
+            if settings.full_strength:
+                self.session.game.headers.pop('WhiteElo' if self.session.bot_color else 'BlackElo', None)
+            self.session.save()
             self.chosen.set('Chosen move: —')
             self.evaluation.set('Evaluation: —')
-            self.status.set(f'New game — bot is {self.color.get()}, Elo {settings.elo}. Press F8 to start.')
+            self.status.set(f'New game — bot is {self.color.get()}, {strength_label(settings)}. Press F8 to start.')
             self.move_entry.delete(0, 'end')
             self.save_settings()
             self.render()
@@ -198,14 +214,18 @@ class App:
                 raise ValueError('Select your game window first.')
             self.save_settings()
             self.active = True
+            if self.vision_enabled.get():
+                windows.focus(self.target)
+                self.vision_due = time.monotonic() + 0.5
             self.status.set('Running. Waiting for opponent move.' if
                             self.session.board.turn != self.session.bot_color else 'Running.')
             self.maybe_play()
-        except (ValueError, OSError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:
             self.fail(exc)
 
     def pause(self, message):
         self.active = False
+        self.invalidate_vision()
         if self.job is not None:
             self.root.after_cancel(self.job)
             self.job = None
@@ -247,6 +267,7 @@ class App:
         try:
             move = self.session.parse_opponent(self.move_entry.get())
             self.session.push(move)
+            self.screen_verified = False
             self.move_entry.delete(0, 'end')
             self.render()
             self.status.set('Opponent move accepted.' if self.active else 'Opponent move accepted; paused. F8 resumes.')
@@ -266,6 +287,9 @@ class App:
             return
         if not self.active or board.turn != self.session.bot_color or self.thinking or self.sending:
             return
+        if self.vision_enabled.get() and not self.screen_verified:
+            self.status.set('Waiting for two matching screen readings before the bot moves.')
+            return
         if self.pending:
             self.begin_send()
             return
@@ -275,7 +299,7 @@ class App:
             self.fail(exc)
             return
         self.thinking = True
-        self.status.set(f'Thinking at Elo {settings.elo}… F8 pauses, F9 stops.')
+        self.status.set(f'Thinking — {strength_label(settings)}… F8 pauses, F9 stops.')
         epoch = self.epoch
         snapshot = board.copy()
 
@@ -307,12 +331,13 @@ class App:
                     self.fail(ValueError('Engine did not return a legal move.'))
                 else:
                     self.pending = (result, settings)
-                    self.chosen.set(f'Chosen move: {result.move.uci()} · Elo {settings.elo}')
+                    self.chosen.set(f'Chosen move: {result.move.uci()} · {strength_label(settings)}')
                     self.evaluation.set('Evaluation: ' + evaluation_text(result.info.get('score')))
                     if self.active:
                         self.begin_send()
         except queue.Empty:
             pass
+        self.poll_vision()
         self.root.after(40, self.poll)
 
     def begin_send(self):
@@ -343,10 +368,13 @@ class App:
             self.sending = False
             self.index = 0
             self.pending = None
-            self.session.push(result.move, f'UCI_Elo={settings.elo}; '
+            self.session.push(result.move, f'{strength_label(settings)}; '
                               f'search eval {evaluation_text(result.info.get("score"))}')
+            self.screen_verified = False
+            self.vision_consensus.reset()
             self.render()
-            self.status.set('Move sent. Type the opponent move here when ready.')
+            self.status.set('Move sent. Watching the game for the opponent reply.' if self.vision_enabled.get()
+                            else 'Move sent. Type the opponent move here when ready.')
             self.maybe_play()
         except (RuntimeError, ValueError, OSError) as exc:
             self.fail(exc)

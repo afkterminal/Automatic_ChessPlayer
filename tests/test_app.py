@@ -101,6 +101,45 @@ class ControllerTests(unittest.TestCase):
         self.assertNotEqual(self.app.session.path, old_file)
         self.assertTrue(old_file.exists())
 
+    def test_vision_waits_for_confirmation_then_accepts_legal_opponent(self):
+        self.app.session.push(chess.Move.from_uci('e2e4'))
+        self.app.vision_enabled.set(True)
+        self.app.active = True
+        after = self.app.session.board.copy()
+        after.push_uci('e7e5')
+        with patch.object(self.app, 'maybe_play') as play:
+            self.app.accept_vision(after.board_fen())
+            self.assertEqual(len(self.app.session.board.move_stack), 1)
+            with patch('sparring.vision.time.monotonic', return_value=self.app.vision_consensus.first_seen + 1):
+                self.app.accept_vision(after.board_fen())
+            self.assertEqual(self.app.session.board.peek().uci(), 'e7e5')
+            self.assertTrue(self.app.screen_verified)
+            play.assert_called_once()
+
+    def test_vision_blocks_bot_until_position_verified(self):
+        self.app.vision_enabled.set(True)
+        self.app.active = True
+        with patch('sparring.app.choose_move') as choose:
+            self.app.maybe_play()
+            choose.assert_not_called()
+            self.assertFalse(self.app.thinking)
+
+    def test_vision_three_invalid_positions_pause_without_move(self):
+        self.app.vision_enabled.set(True)
+        self.app.active = True
+        board = chess.Board()
+        board.push_uci('e2e4')  # It is the bot's turn: an unsolicited move must not be accepted.
+        for _ in range(3):
+            self.app.accept_vision(board.board_fen())
+        self.assertFalse(self.app.active)
+        self.assertFalse(self.app.session.board.move_stack)
+
+    def test_full_strength_new_game_does_not_claim_2000_elo(self):
+        self.app.full_strength.set(True)
+        self.app.new_game()
+        self.assertNotIn('WhiteElo', self.app.session.game.headers)
+        self.assertEqual(self.app.session.game.headers['EngineStrength'], 'Full strength')
+
 
 if __name__ == '__main__':
     unittest.main()

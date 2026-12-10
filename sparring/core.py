@@ -29,8 +29,11 @@ class Settings:
     elo: int = 2000
     key_delay_ms: int = 80
     move_time: float = 1.0
+    full_strength: bool = False
 
     def __post_init__(self):
+        if not isinstance(self.full_strength, bool):
+            raise ValueError('Full-strength mode must be true or false.')
         if not 1320 <= self.elo <= 3190:
             raise ValueError('Elo must be between 1320 and 3190.')
         if not 10 <= self.key_delay_ms <= 2000:
@@ -39,7 +42,7 @@ class Settings:
             raise ValueError('Think time must be between 0.05 and 10 seconds.')
 
 
-def configure_engine(engine: chess.engine.SimpleEngine, elo: int) -> None:
+def configure_engine(engine: chess.engine.SimpleEngine, elo: int, full_strength: bool = False) -> None:
     if not 1320 <= elo <= 3190:
         raise ValueError('Elo must be between 1320 and 3190.')
     option = engine.options.get('UCI_Elo')
@@ -47,8 +50,12 @@ def configure_engine(engine: chess.engine.SimpleEngine, elo: int) -> None:
         raise ValueError('This engine does not support UCI strength limiting.')
     if not option.min <= elo <= option.max:
         raise ValueError(f'Engine only supports Elo {option.min} to {option.max}.')
-    engine.configure({'Threads': 1, 'Hash': 32,
-                      'UCI_LimitStrength': True, 'UCI_Elo': elo})
+    engine.configure({'Threads': 1, 'Hash': 32, 'Skill Level': 20,
+                      'UCI_LimitStrength': not full_strength, 'UCI_Elo': elo})
+
+
+def strength_label(settings: Settings) -> str:
+    return 'Full strength' if settings.full_strength else f'Elo {settings.elo}'
 
 
 def open_engine(path: Path | None = None) -> chess.engine.SimpleEngine:
@@ -65,7 +72,7 @@ def choose_move(board: chess.Board, settings: Settings) -> chess.engine.PlayResu
     # Each request owns its process. Stale results can be discarded without sharing
     # an engine across a reset, and exceptions always close the child process.
     with open_engine() as engine:
-        configure_engine(engine, settings.elo)
+        configure_engine(engine, settings.elo, settings.full_strength)
         return engine.play(board, chess.engine.Limit(time=settings.move_time),
                            info=chess.engine.INFO_SCORE | chess.engine.INFO_BASIC)
 
