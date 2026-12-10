@@ -185,7 +185,42 @@ def verify(folder: Path, bot_color: chess.Color):
 def main():
     folder = Path(sys.argv[2]).resolve()
     bot_color = len(sys.argv) < 4 or sys.argv[3].lower() == 'white'
-    if sys.argv[1] == '--test-receiver':
+    if sys.argv[1] == '--smoke-test':
+        smoke_test(folder)
+    elif sys.argv[1] == '--test-receiver':
         receiver(folder, bot_color)
     else:
         verify(folder, bot_color)
+
+
+def smoke_test(folder: Path):
+    """Check bundled runtimes without registering hotkeys or sending any keys."""
+    from PIL import Image, ImageTk
+    from .vision import parse_placement
+    from .capture import capture_game  # Verify native capture imports are bundled.
+    folder.mkdir(parents=True, exist_ok=True)
+    result = {'passed': False, 'packaged': bool(getattr(sys, 'frozen', False))}
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        photo = ImageTk.PhotoImage(Image.new('RGB', (16, 16), 'white'), master=root)
+        assert photo.width() == 16
+        board = chess.Board()
+        moves = {}
+        for full_strength in (False, True):
+            move = choose_move(board, Settings(full_strength=full_strength, move_time=0.05)).move
+            if move not in board.legal_moves:
+                raise RuntimeError('Bundled engine returned an illegal move')
+            moves['full' if full_strength else 'elo_2000'] = move.uci()
+        placement = parse_placement(json.dumps({'confident': True, 'board_fen': board.board_fen()}))
+        assert placement == board.board_fen()
+        result.update({'passed': True, 'moves': moves, 'tk': root.tk.call('info', 'patchlevel'),
+                       'pillow': Image.__version__, 'vision_parser': 'passed',
+                       'ollama_inference': 'not run; requires separately installed model'})
+    except Exception as exc:
+        result['error'] = str(exc)
+    finally:
+        if root is not None:
+            root.destroy()
+        write_json(folder / 'smoke-test.json', result)

@@ -7,16 +7,16 @@ if not "%~1"=="" set "DIST_DIR=%~1"
 set "PYTHON_EXE="
 if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
 if defined PYTHON_EXE goto have_python
-where py >nul 2>nul
+where python >nul 2>nul
 if not errorlevel 1 (
-    py -3 -m venv .venv
-) else (
     python -m venv .venv
+) else (
+    py -3 -m venv .venv
 )
 if errorlevel 1 goto fail
 set "PYTHON_EXE=.venv\Scripts\python.exe"
 :have_python
-"%PYTHON_EXE%" -c "import tkinter, sys; assert sys.platform == 'win32', 'Use official Windows CPython, not MSYS2 Python'; r=tkinter.Tk(); r.withdraw(); r.destroy()"
+"%PYTHON_EXE%" -c "import tkinter, sys; print(sys.version); assert sys.platform == 'win32', 'Use official Windows CPython, not MSYS2 Python'; assert (3,12) <= sys.version_info[:2] < (3,15), 'Use Python 3.12-3.14 with the pinned PyInstaller'; r=tkinter.Tk(); r.withdraw(); r.destroy()"
 if errorlevel 1 goto fail
 "%PYTHON_EXE%" -m ensurepip --upgrade
 if errorlevel 1 goto fail
@@ -36,5 +36,5 @@ echo Built %DIST_DIR%\ChessSparring.exe - includes Python, Tk, Pillow, Stockfish
 exit /b 0
 :fail
 echo.
-echo Build failed. See the error above. Use official 64-bit Windows CPython 3.12 or newer with Tcl/Tk.
+echo Build failed. See the error above. Use official 64-bit Windows CPython 3.12-3.14 with Tcl/Tk.
 exit /b 1

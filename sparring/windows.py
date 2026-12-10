@@ -14,6 +14,20 @@ if os.name != 'nt':
 user32 = c.WinDLL('user32', use_last_error=True)
 
 
+def enable_dpi_awareness():
+    # Keep capture rectangles in physical pixels when the game moves between
+    # monitors with different scaling. Must run before any Tk windows exist.
+    try:
+        user32.SetProcessDpiAwarenessContext.argtypes = [c.c_void_p]
+        user32.SetProcessDpiAwarenessContext.restype = w.BOOL
+        user32.SetProcessDpiAwarenessContext(c.c_void_p(-4))  # Per-monitor aware V2
+    except AttributeError:
+        user32.SetProcessDPIAware()
+
+
+enable_dpi_awareness()
+
+
 class KEYBDINPUT(c.Structure):
     _fields_ = [('wVk', w.WORD), ('wScan', w.WORD), ('dwFlags', w.DWORD),
                 ('time', w.DWORD), ('dwExtraInfo', c.c_size_t)]

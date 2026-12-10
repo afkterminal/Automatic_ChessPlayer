@@ -20,6 +20,13 @@ jobs:
       - name: Build and test
         shell: cmd
         run: build_exe.bat
+      - name: Verify packaged runtimes
+        shell: powershell
+        run: |
+          Start-Process -FilePath .\dist\ChessSparring.exe -ArgumentList '--smoke-test test-output\package' -Wait -WindowStyle Hidden
+          $result = Get-Content test-output\package\smoke-test.json -Raw | ConvertFrom-Json
+          $result | ConvertTo-Json
+          if (-not $result.passed) { throw 'Packaged runtime check failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: ChessSparring-Windows-x64

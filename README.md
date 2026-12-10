@@ -145,7 +145,7 @@ PGNs stay outside the executable and survive rebuilds and moves of the EXE.
 
 ## Build from source
 
-Use 64-bit **Windows CPython 3.12+ with Tcl/Tk**, not MSYS2 Python. Run:
+Use 64-bit **Windows CPython 3.12–3.14 with Tcl/Tk** on PATH, not MSYS2 Python. Run:
 
 ```bat
 build_exe.bat
