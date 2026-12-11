@@ -25,6 +25,16 @@ class RulesAndLogging(unittest.TestCase):
         self.assertEqual(game.board, chess.Board())
         self.assertEqual(game.path.read_text(), before)
 
+    def test_coaching_accepts_san_for_both_sides_and_rejects_bad_notation(self):
+        game = GameSession(self.folder, chess.WHITE)
+        for text in ('e4', 'e5', 'Nf3', 'Nc6'):
+            game.push(game.parse_opponent(text, allow_own_moves=True))
+        self.assertEqual([move.uci() for move in game.board.move_stack], ['e2e4', 'e7e5', 'g1f3', 'b8c6'])
+        before = game.board.fen()
+        with self.assertRaises(ValueError):
+            game.parse_opponent('Nf9', allow_own_moves=True)
+        self.assertEqual(game.board.fen(), before)
+
     def test_full_game_and_pgn_replay(self):
         game = GameSession(self.folder, chess.BLACK)
         for index, text in enumerate(('f2f3', 'e7e5', 'g2g4', 'd8h4')):

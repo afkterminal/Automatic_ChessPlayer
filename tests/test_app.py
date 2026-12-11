@@ -12,9 +12,36 @@ import chess.engine
 from sparring.app import App
 from sparring.core import Settings
 from sparring.windows import Window
+from sparring.analysis_ui import BOT_PROFILE
 
 
 class ControllerTests(unittest.TestCase):
+    def test_bot_practice_blocks_capture_and_keyboard_even_if_toggles_are_changed(self):
+        self.pending_move()
+        self.app.practice_profile.set(BOT_PROFILE)
+        self.app.advice_only.set(False)
+        self.app.vision_enabled.set(True)
+        self.app.sending = True
+        with (patch('sparring.app.windows.press') as press, patch('sparring.app.windows.focus') as focus,
+              patch('sparring.vision_ui.capture_game') as capture):
+            self.app.begin_send()
+            self.app.send_next()
+            self.app.poll_vision()
+            press.assert_not_called()
+            focus.assert_not_called()
+            capture.assert_not_called()
+        self.assertFalse(self.app.session.board.move_stack)
+
+    def test_bot_practice_records_san_and_requests_live_analysis_without_window(self):
+        self.app.practice_profile.set(BOT_PROFILE)
+        self.app.target = None
+        with patch.object(self.app, 'request_analysis') as analysis:
+            for move in ('e4', 'c5'):
+                self.app.observed_move.set(move)
+                self.app.opponent_move()
+            self.assertEqual(analysis.call_count, 2)
+        self.assertEqual(self.app.session.board.peek().uci(), 'c7c5')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -21,6 +21,63 @@ class PositionAnalysis:
     candidates: tuple[Candidate, ...]
     opponent_review: str
     review_distance: int | None = None
+    winning_ideas: tuple[str, ...] = ()
+
+
+def move_action(board: chess.Board, move: chess.Move) -> str:
+    piece = board.piece_at(move.from_square)
+    target = chess.square_name(move.to_square)
+    if board.is_castling(move):
+        action = 'Castle kingside' if chess.square_file(move.to_square) > 4 else 'Castle queenside'
+    elif move.promotion:
+        action = f'Promote to {chess.piece_name(move.promotion)} on {target}'
+    elif board.is_capture(move):
+        captured = board.piece_at(move.to_square)
+        name = chess.piece_name(captured.piece_type) if captured else 'pawn en passant'
+        action = f'Capture the {name} on {target}'
+    else:
+        action = f'Move the {chess.piece_name(piece.piece_type)} to {target}'
+    after = board.copy(stack=False)
+    after.push(move)
+    if after.is_checkmate():
+        return action + ' — checkmate'
+    if after.is_check():
+        return action + ' — check'
+    return action
+
+
+def winning_ideas(board: chess.Board, infos: list[dict], user_color: chess.Color) -> tuple[str, ...]:
+    if not infos or not infos[0].get('pv'):
+        return ()
+    main = infos[0]
+    pv = main['pv']
+    first = pv[0]
+    if first not in board.legal_moves:
+        return ()
+    your_turn = board.turn == user_color
+    prefix = 'Your main idea' if your_turn else 'Bot’s likely threat'
+    ideas = [f'{prefix}: {board.san(first)} — {move_action(board, first)}.']
+    after = board.copy()
+    after.push(first)
+    if len(pv) > 1 and pv[1] in after.legal_moves:
+        reply_prefix = 'Expected bot reply' if your_turn else 'Suggested response'
+        ideas.append(f'{reply_prefix}: {after.san(pv[1])} — {move_action(after, pv[1])}.')
+    score = main.get('score')
+    mate = score.pov(user_color).mate() if score is not None else None
+    if mate is not None:
+        ideas.append(f'Engine sees a mating line in {mate} for your side.' if mate > 0 else
+                     'The engine sees a mating threat against your king; follow the best defense and re-evaluate.')
+    else:
+        values = {chess.QUEEN: 9, chess.ROOK: 5, chess.BISHOP: 3, chess.KNIGHT: 3, chess.PAWN: 1}
+        attacked = [(values[piece.piece_type], square, piece) for square, piece in board.piece_map().items()
+                    if piece.color == user_color and piece.piece_type in values
+                    and board.is_attacked_by(not user_color, square)]
+        if attacked:
+            _, square, piece = max(attacked, key=lambda item: item[0])
+            ideas.append(f'Watch your {chess.piece_name(piece.piece_type)} on {chess.square_name(square)}: it is attacked.')
+        else:
+            ideas.append('Use the candidate lines below and re-evaluate after the bot replies; no win is guaranteed.')
+    return tuple(ideas)
 
 
 def validated_fen(text: str) -> chess.Board:
@@ -63,6 +120,7 @@ def analyze_position(board: chess.Board, seconds: float, user_color: chess.Color
     with open_engine() as engine:
         configure_engine(engine, 2000, full_strength=True)
         candidates = []
+        infos = []
         if not board.is_game_over(claim_draw=True):
             infos = engine.analyse(board, chess.engine.Limit(time=seconds),
                                    multipv=min(3, board.legal_moves.count()))
@@ -85,4 +143,5 @@ def analyze_position(board: chess.Board, seconds: float, user_color: chess.Color
                 review_distance = distance
                 break
             distance += 1
-    return PositionAnalysis(board.fen(), tuple(candidates), review, review_distance)
+    return PositionAnalysis(board.fen(), tuple(candidates), review, review_distance,
+                            winning_ideas(board, infos, user_color))

@@ -4,11 +4,27 @@ from unittest.mock import patch
 import chess
 import chess.engine
 
-from sparring.analysis import analyze_position, review_text, validated_fen
+from sparring.analysis import analyze_position, review_text, validated_fen, move_action, winning_ideas
 from sparring.core import engine_path
 
 
 class CoachingRules(unittest.TestCase):
+    def test_winning_ideas_identify_mate_and_expected_reply(self):
+        board = chess.Board('7k/5K2/6Q1/8/8/8/8/8 w - - 0 1')
+        mate = chess.Move.from_uci('g6g7')
+        ideas = winning_ideas(board, [{'pv': [mate], 'score': chess.engine.PovScore(chess.engine.Mate(1), chess.WHITE)}], chess.WHITE)
+        self.assertIn('checkmate', ideas[0])
+        self.assertIn('mating line', ideas[-1])
+        board = chess.Board()
+        ideas = winning_ideas(board, [{'pv': [chess.Move.from_uci('e2e4'), chess.Move.from_uci('c7c5')]}], chess.WHITE)
+        self.assertIn('Expected bot reply: c5', ideas[1])
+
+    def test_bot_threats_are_distinguished_from_user_plans(self):
+        board = chess.Board()
+        board.push_uci('e2e4')
+        ideas = winning_ideas(board, [{'pv': [chess.Move.from_uci('e7e5'), chess.Move.from_uci('g1f3')]}], chess.WHITE)
+        self.assertIn('Bot’s likely threat: e5', ideas[0])
+        self.assertIn('Suggested response: Nf3', ideas[1])
     def test_full_fen_requires_history_and_rejects_illegal_positions(self):
         board = chess.Board()
         board.push_uci('e2e4')

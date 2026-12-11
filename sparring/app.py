@@ -15,7 +15,7 @@ import chess
 from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
 from .vision import VisionSettings
 from .vision_ui import VisionControls
-from .analysis_ui import AnalysisControls
+from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE
 from . import windows
 
 
@@ -72,6 +72,13 @@ class App(VisionControls, AnalysisControls):
                   font=('Segoe UI', 10)).pack(anchor='w', pady=(0, 10))
         settings = ttk.LabelFrame(outer, text='Engine and input settings', padding=8)
         settings.pack(fill='x')
+        profile_row = ttk.Frame(outer)
+        profile_row.pack(fill='x', pady=(6, 0))
+        ttk.Label(profile_row, text='Practice profile').pack(side='left')
+        profile_box = ttk.Combobox(profile_row, textvariable=self.practice_profile,
+                                  values=(LOCAL_PROFILE, BOT_PROFILE), state='readonly', width=40)
+        profile_box.pack(side='left', padx=8)
+        profile_box.bind('<<ComboboxSelected>>', self.change_profile)
         for col, (label, var, width) in enumerate([
                 ('Elo (1320–3190)', self.elo, 9), ('Key delay (ms)', self.delay, 9),
                 ('Think time (s)', self.think, 9)]):
@@ -119,7 +126,7 @@ class App(VisionControls, AnalysisControls):
         ttk.Label(side, text='Search evaluation before the move; positive favors White.',
                   wraplength=380).pack(anchor='w')
         ttk.Label(side, text='Observed move (either side in advice mode)').pack(anchor='w', pady=(18, 4))
-        self.move_entry = ttk.Entry(side, font=('Consolas', 14))
+        self.move_entry = ttk.Entry(side, textvariable=self.observed_move, font=('Consolas', 14))
         self.move_entry.pack(fill='x')
         self.move_entry.bind('<Return>', lambda _: self.opponent_move())
         ttk.Button(side, text='Submit observed move', command=self.opponent_move).pack(anchor='w', pady=6)
@@ -149,6 +156,11 @@ class App(VisionControls, AnalysisControls):
             self.color.set('Black' if values.get('side') == 'Black' else 'White')
             self.vision_settings = VisionSettings(**values.get('vision', {}))
             self.advice_only.set(values.get('advice_only', True) is not False)
+            profile = values.get('practice_profile', LOCAL_PROFILE)
+            self.practice_profile.set(profile if profile in (LOCAL_PROFILE, BOT_PROFILE) else LOCAL_PROFILE)
+            if self.bot_practice():
+                self.advice_only.set(True)
+                self.vision_enabled.set(False)
             # Screen capture always starts opt-in for the current launch.
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -156,7 +168,8 @@ class App(VisionControls, AnalysisControls):
     def save_settings(self):
         from dataclasses import asdict
         values = {'engine': asdict(self.settings()), 'side': self.color.get(),
-                  'vision': asdict(self.vision_settings), 'advice_only': self.advice_only.get()}
+                  'vision': asdict(self.vision_settings), 'advice_only': self.advice_only.get(),
+                  'practice_profile': self.practice_profile.get()}
         (self.home / 'settings.json').write_text(json.dumps(values, indent=2))
 
     def refresh_windows(self):
@@ -219,11 +232,12 @@ class App(VisionControls, AnalysisControls):
             return
         try:
             self.settings()
-            if self.target is None and (self.vision_enabled.get() or not self.advice_only.get()):
+            if (self.target is None and not self.bot_practice()
+                    and (self.vision_enabled.get() or not self.advice_only.get())):
                 raise ValueError('Select your game window first.')
             self.save_settings()
             self.active = True
-            if self.vision_enabled.get():
+            if self.vision_enabled.get() and not self.bot_practice():
                 windows.focus(self.target)
                 self.vision_due = time.monotonic() + 0.5
             self.status.set('Running. Waiting for opponent move.' if
@@ -275,18 +289,22 @@ class App(VisionControls, AnalysisControls):
             self.status.set('Stopped. Use New game.')
             return
         try:
-            move = self.session.parse_opponent(self.move_entry.get(), allow_own_moves=self.advice_only.get())
+            move = self.session.parse_opponent(self.move_entry.get(),
+                                               allow_own_moves=self.advice_only.get() or self.bot_practice())
             self.session.push(move)
             self.invalidate_analysis()
             self.screen_verified = False
             self.move_entry.delete(0, 'end')
             self.render()
-            self.status.set('Opponent move accepted.' if self.active else 'Opponent move accepted; paused. F8 resumes.')
+            self.status.set('Move recorded. Updating analysis.' if self.bot_practice() else
+                            'Move accepted.' if self.active else 'Move accepted; paused. F8 resumes.')
             self.maybe_play()
+            if self.bot_practice():
+                self.request_analysis(force=True)
         except ValueError as exc:
             self.status.set(str(exc))
             self.move_entry.selection_range(0, 'end')
-            self.move_entry.focus_set()
+            (self.analysis_move_entry if self.bot_practice() else self.move_entry).focus_set()
         except OSError as exc:
             self.fail(exc)
 
@@ -300,7 +318,7 @@ class App(VisionControls, AnalysisControls):
             return
         if not self.active:
             return
-        if self.advice_only.get():
+        if self.advice_only.get() or self.bot_practice():
             self.request_analysis()
             return
         if board.turn != self.session.bot_color or self.thinking or self.sending:
@@ -360,7 +378,7 @@ class App(VisionControls, AnalysisControls):
         self.root.after(40, self.poll)
 
     def begin_send(self):
-        if self.advice_only.get():
+        if self.advice_only.get() or self.bot_practice():
             return
         try:
             if self.target is None:
@@ -375,7 +393,7 @@ class App(VisionControls, AnalysisControls):
 
     def send_next(self):
         self.job = None
-        if not self.active or not self.sending or self.advice_only.get():
+        if not self.active or not self.sending or self.advice_only.get() or self.bot_practice():
             return
         result, settings = self.pending
         text = result.move.uci() + '\n'
@@ -413,6 +431,9 @@ class App(VisionControls, AnalysisControls):
             headers.pop('WhiteElo' if self.session.bot_color else 'BlackElo', None)
         if self.advice_only.get():
             headers['White' if self.session.bot_color else 'Black'] = 'Local Player'
+        if self.bot_practice():
+            headers['Event'] = 'Computer bot practice — manually entered moves'
+            headers['Site'] = 'Chess.com computer bots'
         self.session.save()
 
     def render(self):

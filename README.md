@@ -4,6 +4,39 @@ A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
 
+## Chess.com computer-bot practice: manual suggestions
+
+For the computer-bot matches you requested, choose **Chess.com computer bots —
+manual** in **Practice profile**. This profile provides local analysis of positions
+and moves you enter. It does not connect to Chess.com, read its screen, or send
+keyboard input. Ollama and a selected game window are not needed.
+
+1. Open a computer-bot match on Chess.com yourself. In `starter.exe`, choose your
+   side and **New game**, or use **Sync current game** to paste a complete FEN.
+2. Read the **Live analysis** tab. On your turn it shows a move such as **Nf3:
+   g1 → f3**, its evaluation and candidate continuations. Play it manually on the
+   bot board. **Copy best input** copies SAN notation in this profile.
+3. Record your played move and the bot's response in order using the entry on
+   **Live analysis**. Standard notation (`e4`, `Nf3`, `O-O`, `exd5`, `e8=Q`) and
+   coordinates (`e2e4`) are accepted. Illegal or ambiguous moves are rejected.
+4. Each recorded move automatically refreshes the analysis, even without F8.
+   **Winning ideas / threats** describes checks, captures, promotions or castling
+   in the best line, the expected response and attacked pieces to watch. When the
+   bot is to move, its best expected action and a possible defense are shown.
+5. The opponent review compares the bot's latest recorded move with an engine
+   alternative and estimates the evaluation lost. Suggestions and move-quality
+   estimates depend on search time; an engine line is not a guarantee of winning.
+
+This is live analysis of the **manually updated tracked position**. It does not
+automatically observe the bot's actions. Enter each move or update the FEN to keep
+it synchronized. The separate local-game profile retains the experimental vision
+features described below.
+
+Chess.com's [Fair Play Policy](https://www.chess.com/legal/fair-play) exempts games
+against its computer bots. Its separate [User Agreement](https://www.chess.com/legal/user-agreement)
+addresses automated access and AI-related use; this profile uses manually supplied
+positions and provides suggestions for you to play yourself.
+
 ## Live coaching: see the game, suggest inputs, review the opponent
 
 The app now starts in **Advice only** mode. It watches the selected game window,

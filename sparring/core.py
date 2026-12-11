@@ -113,11 +113,16 @@ class GameSession:
             raise ValueError('The game is over. Start a new game.')
         if self.board.turn == self.bot_color and not allow_own_moves:
             raise ValueError('It is the bot\'s turn.')
-        text = text.strip().lower()
+        text = text.strip()
         try:
-            move = chess.Move.from_uci(text)
+            move = chess.Move.from_uci(text.lower())
         except ValueError:
-            raise ValueError('Enter coordinates such as e7e5 or e7e8q (promotion).') from None
+            if not allow_own_moves:
+                raise ValueError('Enter coordinates such as e7e5 or e7e8q (promotion).') from None
+            try:
+                move = self.board.parse_san(text)
+            except ValueError:
+                raise ValueError(f'Illegal or ambiguous move: {text}. Use SAN such as Nf3 or coordinates such as g1f3.') from None
         if move not in self.board.legal_moves:
             raise ValueError(f'Illegal move: {text}. Please re-enter the opponent move.')
         return move

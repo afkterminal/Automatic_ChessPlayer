@@ -42,6 +42,10 @@ class VisionControls:
         self.vision_due = 0.0
 
     def change_vision(self):
+        if self.bot_practice():
+            self.vision_enabled.set(False)
+            self.vision_status.set('Bot practice uses manual FEN/move entry; screen capture is disabled.')
+            return
         self.pause('Paused: screen-reading mode changed. Press F8 after checking both boards.')
         self.vision_status.set('Ollama screen reading enabled. Keep the full board visible in your game.'
                                if self.vision_enabled.get() else 'Screen reading off — enter observed moves manually.')
@@ -51,6 +55,9 @@ class VisionControls:
             self.fail(exc)
 
     def configure_vision(self):
+        if self.bot_practice():
+            self.status.set('Use Sync current game for a manually supplied FEN in this profile.')
+            return
         self.pause('Paused: configuring local screen reading.')
         dialog = tk.Toplevel(self.root)
         dialog.title('Local Ollama vision settings')
@@ -160,6 +167,8 @@ class VisionControls:
         ttk.Button(body, text='Save', command=save).grid(row=7, column=1, sticky='e')
 
     def poll_vision(self):
+        if self.bot_practice():
+            return
         try:
             while True:
                 token, placement, error = self.vision_results.get_nowait()

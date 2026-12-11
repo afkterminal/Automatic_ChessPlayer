@@ -220,9 +220,12 @@ def smoke_test(folder: Path):
         coaching = analyze_position(board, 0.05, chess.WHITE)
         if not coaching.candidates or chess.Move.from_uci(coaching.candidates[0].uci) not in board.legal_moves:
             raise RuntimeError('Bundled coaching analysis did not return a legal recommendation')
+        if not coaching.winning_ideas:
+            raise RuntimeError('Bundled coaching analysis did not return tactical ideas')
         result.update({'passed': True, 'moves': moves, 'tk': root.tk.call('info', 'patchlevel'),
                        'pillow': Image.__version__, 'vision_parser': 'passed',
-                       'coaching': {'best_input': coaching.candidates[0].uci, 'candidates': len(coaching.candidates)},
+                       'coaching': {'best_input': coaching.candidates[0].uci, 'candidates': len(coaching.candidates),
+                                    'winning_ideas': len(coaching.winning_ideas)},
                        'ollama_inference': 'not run; requires separately installed model'})
     except Exception as exc:
         result['error'] = str(exc)

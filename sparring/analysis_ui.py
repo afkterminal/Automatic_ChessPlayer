@@ -13,13 +13,19 @@ from .core import GameSession, strength_label
 from .vision import read_position
 from . import windows
 
+LOCAL_PROFILE = 'Local game'
+BOT_PROFILE = 'Chess.com computer bots — manual'
+
 
 class AnalysisControls:
     def init_analysis(self):
         self.advice_only = tk.BooleanVar(value=True)
+        self.practice_profile = tk.StringVar(value=LOCAL_PROFILE)
+        self.observed_move = tk.StringVar()
         self.advice_text = tk.StringVar(value='Start watching or click Analyze now for the best inputs.')
         self.candidate_text = tk.StringVar(value='')
         self.review_text = tk.StringVar(value='Opponent review appears after an observed opponent move.')
+        self.ideas_text = tk.StringVar(value='Winning ideas appear after analysis.')
         self.analysis_results = queue.Queue()
         self.analysis_busy = False
         self.analysis_generation = 0
@@ -31,6 +37,8 @@ class AnalysisControls:
         ttk.Label(parent, textvariable=self.advice_text, wraplength=390,
                   font=('Segoe UI', 12, 'bold')).pack(anchor='w', pady=6)
         ttk.Label(parent, textvariable=self.candidate_text, wraplength=390).pack(anchor='w', pady=6)
+        ttk.Label(parent, text='WINNING IDEAS / THREATS', font=('Segoe UI', 10, 'bold')).pack(anchor='w', pady=(6, 0))
+        ttk.Label(parent, textvariable=self.ideas_text, wraplength=390).pack(anchor='w', pady=4)
         controls = ttk.Frame(parent)
         controls.pack(anchor='w')
         ttk.Button(controls, text='Analyze now', command=lambda: self.request_analysis(force=True)).pack(side='left')
@@ -41,6 +49,25 @@ class AnalysisControls:
         ttk.Label(parent, text='Full-strength analysis · evaluations favor White when positive.\n'
                   'Estimated move loss uses short engine searches, not a guaranteed verdict.',
                   wraplength=390).pack(anchor='w', pady=6)
+        entry_row = ttk.Frame(parent)
+        entry_row.pack(fill='x', pady=6)
+        self.analysis_move_entry = ttk.Entry(entry_row, textvariable=self.observed_move, width=15)
+        self.analysis_move_entry.pack(side='left', fill='x', expand=True)
+        self.analysis_move_entry.bind('<Return>', lambda _: self.opponent_move())
+        ttk.Button(entry_row, text='Record move (e4 / e2e4)', command=self.opponent_move).pack(side='left', padx=6)
+
+    def bot_practice(self):
+        return self.practice_profile.get() == BOT_PROFILE
+
+    def change_profile(self, _=None):
+        if self.bot_practice():
+            self.advice_only.set(True)
+            self.vision_enabled.set(False)
+        self.change_play_mode()
+        self.status.set('Bot practice: record both sides’ moves in order; play suggestions manually on the board.'
+                        if self.bot_practice() else 'Local game profile selected. Press F8 to resume.')
+        if not self.stopped:
+            self.request_analysis(force=True)
 
     def invalidate_analysis(self):
         self.analysis_generation += 1
@@ -49,8 +76,12 @@ class AnalysisControls:
         self.advice_text.set('Position changed — waiting for analysis.')
         self.candidate_text.set('')
         self.review_text.set('Opponent review is pending for this position.')
+        self.ideas_text.set('Waiting for analysis of this position.')
 
     def change_play_mode(self):
+        if self.bot_practice():
+            self.advice_only.set(True)
+            self.vision_enabled.set(False)
         self.pause('Paused: play mode changed. Press F8 to resume.')
         self.epoch += 1
         self.thinking = False
@@ -70,13 +101,15 @@ class AnalysisControls:
             self.status.set('No current recommendation to copy. Click Analyze now.')
             return
         self.root.clipboard_clear()
-        self.root.clipboard_append(self.current_analysis.candidates[0].uci)
-        self.status.set('Copied coordinates. Paste into your game and press Enter.')
+        top = self.current_analysis.candidates[0]
+        self.root.clipboard_append(top.san if self.bot_practice() else top.uci)
+        self.status.set('Copied move notation. Make the move manually on the bot board.' if self.bot_practice()
+                        else 'Copied coordinates. Paste into your game and press Enter.')
 
     def request_analysis(self, force=False):
         if self.stopped or self.closed or self.analysis_busy:
             return
-        if self.vision_enabled.get() and not self.screen_verified and not force:
+        if self.vision_enabled.get() and not self.bot_practice() and not self.screen_verified and not force:
             return
         try:
             seconds = self.settings().move_time
@@ -117,7 +150,9 @@ class AnalysisControls:
                 if result.candidates:
                     top = result.candidates[0]
                     if self.session.board.turn == self.session.bot_color:
-                        self.advice_text.set(f'Enter {top.uci} + Enter\n{top.san} · {top.evaluation}')
+                        instruction = (f'Play {top.san}: {top.uci[:2]} → {top.uci[2:4]}' if self.bot_practice()
+                                       else f'Enter {top.uci} + Enter')
+                        self.advice_text.set(f'{instruction}\n{top.san} · {top.evaluation}')
                     else:
                         self.advice_text.set(f'Opponent to move. Expected best: {top.san} ({top.uci})')
                     self.candidate_text.set('\n'.join(
@@ -127,6 +162,7 @@ class AnalysisControls:
                     self.advice_text.set(f'Game over: {self.session.board.result(claim_draw=True)}')
                     self.candidate_text.set('')
                 self.review_text.set(result.opponent_review)
+                self.ideas_text.set('\n'.join(result.winning_ideas) or 'No further moves to analyze.')
                 node = self.session.node
                 if result.review_distance is not None:
                     for _ in range(result.review_distance):
@@ -141,7 +177,7 @@ class AnalysisControls:
                         self.fail(exc)
         except queue.Empty:
             pass
-        if self.active and not self.sending:
+        if (self.active or self.bot_practice()) and not self.sending:
             self.request_analysis()
 
     def use_position(self, board):
@@ -174,7 +210,10 @@ class AnalysisControls:
         dialog.transient(self.root)
         body = ttk.Frame(dialog, padding=14)
         body.pack(fill='both', expand=True)
-        ttk.Label(body, text='Paste the game’s complete FEN, or read its board from the screen.\n'
+        instructions = ('Paste the game’s complete FEN. This profile uses manual position entry.\n'
+                        if self.bot_practice() else
+                        'Paste the game’s complete FEN, or read its board from the screen.\n')
+        ttk.Label(body, text=instructions +
                   'A board image cannot reveal turn, castling history, en passant, or draw counters.\n'
                   'Verify these fields and the piece placement before using the position.',
                   wraplength=700).pack(anchor='w')
@@ -207,6 +246,9 @@ class AnalysisControls:
         reading = [False]
 
         def read_screen():
+            if self.bot_practice():
+                info.set('Bot practice uses manually supplied FEN/moves. Screen capture is disabled in this profile.')
+                return
             if reading[0]:
                 return
             if self.target is None:
@@ -275,6 +317,7 @@ class AnalysisControls:
 
         actions = ttk.Frame(body)
         actions.pack(fill='x', pady=8)
-        ttk.Button(actions, text='Read current board from screen', command=read_screen).pack(side='left')
+        ttk.Button(actions, text='Read current board from screen', command=read_screen,
+                   state='disabled' if self.bot_practice() else 'normal').pack(side='left')
         ttk.Button(actions, text='Use verified position', command=apply).pack(side='right')
         self.root.after(100, poll)
