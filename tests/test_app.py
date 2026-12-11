@@ -12,10 +12,83 @@ import chess.engine
 from sparring.app import App
 from sparring.core import Settings
 from sparring.windows import Window
-from sparring.analysis_ui import BOT_PROFILE
+from sparring.analysis_ui import BOT_PROFILE, LIVE_PROFILE
 
 
 class ControllerTests(unittest.TestCase):
+    def test_live_change_hides_old_suggestion_until_confirmed(self):
+        from unittest.mock import Mock
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.screen_verified = True
+        self.app.current_analysis = Mock()
+        self.app.advice_text.set('Old recommendation')
+        after = self.app.session.board.copy()
+        after.push_uci('e2e4')
+        self.app.accept_vision(after.board_fen())
+        self.assertFalse(self.app.screen_verified)
+        self.assertIsNone(self.app.current_analysis)
+        self.app.copy_best_input()
+        self.assertIn('confirmed', self.app.status.get())
+
+    def test_live_profile_never_sends_keyboard_input(self):
+        self.pending_move()
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.advice_only.set(False)
+        self.app.sending = True
+        with patch('sparring.app.windows.press') as press, patch('sparring.app.windows.focus') as focus:
+            self.app.begin_send()
+            self.app.send_next()
+            press.assert_not_called()
+            focus.assert_not_called()
+
+    def test_live_start_requires_calibration(self):
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.toggle()
+        self.assertFalse(self.app.active)
+        self.assertIn('calibrate', self.app.status.get().lower())
+
+    def test_live_frames_automatically_record_both_sides_and_request_analysis(self):
+        from sparring.board_reader import BoardReader
+        from test_board_reader import board_image
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.advice_only.set(False)  # The read-only profile is independently enforced.
+        self.app.vision_enabled.set(True)
+        self.app.active = True
+        reader = BoardReader().fit(board_image(self.app.session.board))
+        after = self.app.session.board.copy()
+        after.push_uci('e2e4')
+        after.push_uci('c7c5')
+        placement = reader.read(board_image(after, highlights=(chess.C7, chess.C5)))
+        with patch.object(self.app, 'request_analysis') as analysis, patch('sparring.app.windows.press') as press:
+            self.app.accept_vision(placement)
+            self.assertFalse(self.app.session.board.move_stack)
+            with patch('sparring.vision.time.monotonic', return_value=self.app.vision_consensus.first_seen + 1):
+                self.app.accept_vision(placement)
+            self.assertEqual(self.app.session.board.fen(), after.fen())
+            self.assertIn('calibrated 2D board', self.app.session.node.comment)
+            analysis.assert_called_once()
+            press.assert_not_called()
+
+    def test_live_worker_uses_local_reader_not_ollama(self):
+        from unittest.mock import Mock
+        from PIL import Image
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.active = True
+        self.app.vision_enabled.set(True)
+        self.app.live_reader = Mock()
+        self.app.live_reader.read.return_value = self.app.session.board.board_fen()
+        self.app.live_crop = (0, 0, 1, 1)
+        self.app.live_target = (self.app.target.hwnd, self.app.target.pid)
+        with (patch('sparring.vision_ui.capture_game', return_value=Image.new('RGB', (512, 512))) as capture,
+              patch('sparring.vision_ui.read_position') as ollama):
+            self.app.poll_vision()
+            token, placement, error = self.app.vision_results.get(timeout=3)
+            self.assertIsNone(error)
+            self.assertEqual(placement, self.app.session.board.board_fen())
+            self.assertFalse(capture.call_args.kwargs['require_foreground'])
+            self.assertTrue(capture.call_args.kwargs['require_visible'])
+            ollama.assert_not_called()
+
     def test_bot_practice_blocks_capture_and_keyboard_even_if_toggles_are_changed(self):
         self.pending_move()
         self.app.practice_profile.set(BOT_PROFILE)

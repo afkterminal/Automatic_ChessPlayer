@@ -15,11 +15,12 @@ import chess
 from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
 from .vision import VisionSettings
 from .vision_ui import VisionControls
-from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE
+from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE, LIVE_PROFILE
+from .board_reader_ui import BoardReaderControls
 from . import windows
 
 
-class App(VisionControls, AnalysisControls):
+class App(VisionControls, AnalysisControls, BoardReaderControls):
     def __init__(self, root: tk.Tk, home: Path | None = None):
         self.root = root
         self.home = home or data_root()
@@ -76,7 +77,7 @@ class App(VisionControls, AnalysisControls):
         profile_row.pack(fill='x', pady=(6, 0))
         ttk.Label(profile_row, text='Practice profile').pack(side='left')
         profile_box = ttk.Combobox(profile_row, textvariable=self.practice_profile,
-                                  values=(LOCAL_PROFILE, BOT_PROFILE), state='readonly', width=40)
+                                  values=(LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE), state='readonly', width=42)
         profile_box.pack(side='left', padx=8)
         profile_box.bind('<<ComboboxSelected>>', self.change_profile)
         for col, (label, var, width) in enumerate([
@@ -157,7 +158,7 @@ class App(VisionControls, AnalysisControls):
             self.vision_settings = VisionSettings(**values.get('vision', {}))
             self.advice_only.set(values.get('advice_only', True) is not False)
             profile = values.get('practice_profile', LOCAL_PROFILE)
-            self.practice_profile.set(profile if profile in (LOCAL_PROFILE, BOT_PROFILE) else LOCAL_PROFILE)
+            self.practice_profile.set(profile if profile in (LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE) else LOCAL_PROFILE)
             if self.bot_practice():
                 self.advice_only.set(True)
                 self.vision_enabled.set(False)
@@ -232,6 +233,13 @@ class App(VisionControls, AnalysisControls):
             return
         try:
             self.settings()
+            if self.live_bot_practice():
+                if self.target is None or self.live_reader is None:
+                    raise ValueError('Select your browser window and calibrate the live board first.')
+                if self.live_target != (self.target.hwnd, self.target.pid):
+                    raise ValueError('The selected window changed. Calibrate its board before starting.')
+                self.advice_only.set(True)
+                self.vision_enabled.set(True)
             if (self.target is None and not self.bot_practice()
                     and (self.vision_enabled.get() or not self.advice_only.get())):
                 raise ValueError('Select your game window first.')

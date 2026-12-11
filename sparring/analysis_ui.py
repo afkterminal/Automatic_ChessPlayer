@@ -15,6 +15,7 @@ from . import windows
 
 LOCAL_PROFILE = 'Local game'
 BOT_PROFILE = 'Chess.com computer bots — manual'
+LIVE_PROFILE = 'Chess.com computer bots — live screen'
 
 
 class AnalysisControls:
@@ -57,16 +58,23 @@ class AnalysisControls:
         ttk.Button(entry_row, text='Record move (e4 / e2e4)', command=self.opponent_move).pack(side='left', padx=6)
 
     def bot_practice(self):
+        return self.practice_profile.get() in (BOT_PROFILE, LIVE_PROFILE)
+
+    def manual_bot_practice(self):
         return self.practice_profile.get() == BOT_PROFILE
+
+    def live_bot_practice(self):
+        return self.practice_profile.get() == LIVE_PROFILE
 
     def change_profile(self, _=None):
         if self.bot_practice():
             self.advice_only.set(True)
             self.vision_enabled.set(False)
         self.change_play_mode()
-        self.status.set('Bot practice: record both sides’ moves in order; play suggestions manually on the board.'
-                        if self.bot_practice() else 'Local game profile selected. Press F8 to resume.')
-        if not self.stopped:
+        self.status.set('Live profile: select the browser window and click Calibrate live board.' if self.live_bot_practice()
+                        else 'Bot practice: record both sides’ moves in order; play suggestions manually on the board.'
+                        if self.manual_bot_practice() else 'Local game profile selected. Press F8 to resume.')
+        if not self.stopped and not self.live_bot_practice():
             self.request_analysis(force=True)
 
     def invalidate_analysis(self):
@@ -93,6 +101,9 @@ class AnalysisControls:
             self.fail(exc)
 
     def copy_best_input(self):
+        if self.live_bot_practice() and not self.screen_verified:
+            self.status.set('Wait for the live board position to be confirmed before copying a move.')
+            return
         if self.session.board.turn != self.session.bot_color:
             self.status.set('Opponent to move. Wait for their reply before copying your input.')
             return
@@ -109,7 +120,7 @@ class AnalysisControls:
     def request_analysis(self, force=False):
         if self.stopped or self.closed or self.analysis_busy:
             return
-        if self.vision_enabled.get() and not self.bot_practice() and not self.screen_verified and not force:
+        if self.vision_enabled.get() and not self.manual_bot_practice() and not self.screen_verified and not force:
             return
         try:
             seconds = self.settings().move_time
@@ -142,6 +153,9 @@ class AnalysisControls:
                 self.analysis_busy = False
                 if (key != self.analysis_requested or key[:2] != (self.epoch, self.analysis_generation)
                         or key[2] != self.session.board.fen()):
+                    continue
+                if self.active and self.live_bot_practice() and not self.screen_verified:
+                    self.analysis_requested = None
                     continue
                 if error:
                     self.advice_text.set(f'Analysis failed: {error}')
@@ -177,7 +191,7 @@ class AnalysisControls:
                         self.fail(exc)
         except queue.Empty:
             pass
-        if (self.active or self.bot_practice()) and not self.sending:
+        if (self.active or self.manual_bot_practice()) and not self.sending:
             self.request_analysis()
 
     def use_position(self, board):
@@ -246,8 +260,11 @@ class AnalysisControls:
         reading = [False]
 
         def read_screen():
-            if self.bot_practice():
+            if self.manual_bot_practice():
                 info.set('Bot practice uses manually supplied FEN/moves. Screen capture is disabled in this profile.')
+                return
+            if self.live_bot_practice() and self.live_reader is None:
+                info.set('Calibrate from the starting position first, or paste a complete FEN manually.')
                 return
             if reading[0]:
                 return
@@ -266,12 +283,15 @@ class AnalysisControls:
                 info.set(str(exc))
                 return
             target, settings = self.target, self.vision_settings
+            reader, crop = (self.live_reader, self.live_crop) if self.live_bot_practice() else (None, settings.crop)
 
             def worker():
                 try:
-                    first = read_position(capture_game(target, settings.crop), settings)
+                    first_image = capture_game(target, crop)
+                    first = reader.read(first_image) if reader else read_position(first_image, settings)
                     time.sleep(0.6)
-                    second = read_position(capture_game(target, settings.crop), settings)
+                    second_image = capture_game(target, crop)
+                    second = reader.read(second_image) if reader else read_position(second_image, settings)
                     if first != second:
                         raise ValueError('Screen readings differed. Wait for a stable board and retry.')
                     local_results.put((second, None))
@@ -318,6 +338,6 @@ class AnalysisControls:
         actions = ttk.Frame(body)
         actions.pack(fill='x', pady=8)
         ttk.Button(actions, text='Read current board from screen', command=read_screen,
-                   state='disabled' if self.bot_practice() else 'normal').pack(side='left')
+                   state='disabled' if self.manual_bot_practice() else 'normal').pack(side='left')
         ttk.Button(actions, text='Use verified position', command=apply).pack(side='right')
         self.root.after(100, poll)

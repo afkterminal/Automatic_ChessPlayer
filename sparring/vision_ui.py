@@ -24,13 +24,16 @@ class VisionControls:
         self.screen_verified = False
         self.vision_failures = 0
         self.vision_consensus = Consensus()
+        self.live_reader = None
+        self.live_crop = None
+        self.live_target = None
 
     def build_vision_ui(self, outer):
         line = ttk.Frame(outer)
         line.pack(fill='x', pady=(8, 0))
-        ttk.Checkbutton(line, text='Watch game from screen (local Ollama)',
+        ttk.Checkbutton(line, text='Watch board automatically',
                         variable=self.vision_enabled, command=self.change_vision).pack(side='left')
-        ttk.Button(line, text='Vision settings / board crop', command=self.configure_vision).pack(side='left', padx=8)
+        ttk.Button(line, text='Reader settings / calibrate live board', command=self.configure_vision).pack(side='left', padx=8)
         ttk.Button(line, text='Sync current game', command=self.sync_current_game).pack(side='left')
         ttk.Label(outer, textvariable=self.vision_status, wraplength=800).pack(anchor='w', pady=(4, 0))
 
@@ -41,13 +44,28 @@ class VisionControls:
         self.vision_consensus.reset()
         self.vision_due = 0.0
 
+    def mark_live_unconfirmed(self, message):
+        if not self.live_bot_practice():
+            return
+        if self.screen_verified or self.current_analysis is not None:
+            self.invalidate_analysis()
+        self.screen_verified = False
+        self.advice_text.set(message)
+        self.candidate_text.set('')
+        self.ideas_text.set('')
+
     def change_vision(self):
-        if self.bot_practice():
+        if self.manual_bot_practice():
             self.vision_enabled.set(False)
             self.vision_status.set('Bot practice uses manual FEN/move entry; screen capture is disabled.')
             return
+        if self.live_bot_practice() and self.vision_enabled.get() and self.live_reader is None:
+            self.vision_enabled.set(False)
+            self.status.set('Calibrate the 2D board before enabling automatic watching.')
+            return
         self.pause('Paused: screen-reading mode changed. Press F8 after checking both boards.')
-        self.vision_status.set('Ollama screen reading enabled. Keep the full board visible in your game.'
+        self.vision_status.set('2D board watching enabled. Press F8 to start.' if self.live_bot_practice() and self.vision_enabled.get()
+                               else 'Ollama screen reading enabled. Keep the full board visible in your game.'
                                if self.vision_enabled.get() else 'Screen reading off — enter observed moves manually.')
         try:
             self.save_settings()
@@ -55,7 +73,10 @@ class VisionControls:
             self.fail(exc)
 
     def configure_vision(self):
-        if self.bot_practice():
+        if self.live_bot_practice():
+            self.calibrate_live_board()
+            return
+        if self.manual_bot_practice():
             self.status.set('Use Sync current game for a manually supplied FEN in this profile.')
             return
         self.pause('Paused: configuring local screen reading.')
@@ -167,7 +188,7 @@ class VisionControls:
         ttk.Button(body, text='Save', command=save).grid(row=7, column=1, sticky='e')
 
     def poll_vision(self):
-        if self.bot_practice():
+        if self.manual_bot_practice():
             return
         try:
             while True:
@@ -177,11 +198,12 @@ class VisionControls:
                 if token != current or not self.active or not self.vision_enabled.get():
                     continue
                 if error:
+                    self.mark_live_unconfirmed('Live board unclear — waiting for a confirmed position.')
                     self.vision_consensus.reset()
                     self.vision_failures += 1
                     self.vision_status.set(str(error)[:240])
-                    if self.vision_failures >= 3:
-                        self.fail(ValueError(f'Screen reading failed three times: {error}'))
+                    if self.vision_failures >= (10 if self.live_bot_practice() else 3):
+                        self.fail(ValueError(f'Screen reading could not confirm the board: {error}'))
                 else:
                     self.accept_vision(placement)
         except queue.Empty:
@@ -190,18 +212,28 @@ class VisionControls:
                 or self.thinking or self.sending or time.monotonic() < self.vision_due
                 or self.session.board.is_game_over(claim_draw=True)):
             return
-        self.vision_due = time.monotonic() + self.vision_settings.interval
+        self.vision_due = time.monotonic() + (0.25 if self.live_bot_practice() else self.vision_settings.interval)
         self.vision_busy = True
         token = (self.epoch, self.vision_generation, self.session.board.fen())
         target, settings = self.target, self.vision_settings
-        self.vision_status.set(f'Reading game window with {settings.model}…')
+        live = self.live_bot_practice()
+        reader, crop, calibrated_target = self.live_reader, self.live_crop, self.live_target
+        self.vision_status.set('Watching calibrated 2D board…' if live else f'Reading game window with {settings.model}…')
 
         def worker():
             try:
                 if target is None:
                     raise ValueError('Select your game window before reading the screen.')
-                screenshot = capture_game(target, settings.crop)
-                placement = read_position(screenshot, settings)
+                if token[:2] != (self.epoch, self.vision_generation):
+                    raise ValueError('Screen request became stale before capture.')
+                if live:
+                    if reader is None or calibrated_target != (target.hwnd, target.pid):
+                        raise ValueError('Calibrate the currently selected browser board first.')
+                    screenshot = capture_game(target, crop, require_foreground=False, require_visible=True)
+                    placement = reader.read(screenshot)
+                else:
+                    screenshot = capture_game(target, settings.crop)
+                    placement = read_position(screenshot, settings)
                 self.vision_results.put((token, placement, None))
             except Exception as exc:
                 self.vision_results.put((token, None, exc))
@@ -210,8 +242,10 @@ class VisionControls:
     def accept_vision(self, placement):
         try:
             moves = match_sequence(self.session.board, placement, self.session.bot_color,
-                                   allow_own_moves=self.advice_only.get())
+                                   allow_own_moves=self.advice_only.get() or self.bot_practice())
             if not self.vision_consensus.observe(self.session.board.fen(), placement):
+                if moves:
+                    self.mark_live_unconfirmed('Board changed — confirming the new position…')
                 self.vision_status.set('First valid reading. Waiting for a fresh matching reading…')
                 return
             self.vision_failures = 0
@@ -220,7 +254,8 @@ class VisionControls:
                 for move in moves:
                     is_opponent = self.session.board.turn != self.session.bot_color
                     who = 'Opponent' if is_opponent else 'Your'
-                    self.session.push(move, f'{who} move detected from two matching local Ollama readings')
+                    source = 'calibrated 2D board' if self.live_bot_practice() else 'local Ollama'
+                    self.session.push(move, f'{who} move detected from matching {source} readings')
                 self.invalidate_analysis()
                 self.vision_consensus.reset()
                 self.render()
@@ -231,11 +266,12 @@ class VisionControls:
                 self.vision_status.set('Screen matches tracked position. Watching for the opponent move.')
             self.maybe_play()
         except VisionError as exc:
+            self.mark_live_unconfirmed('Live board unclear — waiting for a confirmed position.')
             self.vision_consensus.reset()
             self.screen_verified = False
             self.vision_failures += 1
             self.vision_status.set(str(exc))
-            if self.vision_failures >= 3:
+            if self.vision_failures >= (10 if self.live_bot_practice() else 3):
                 self.fail(exc)
         except OSError as exc:
             self.fail(exc)

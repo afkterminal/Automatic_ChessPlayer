@@ -199,6 +199,8 @@ def smoke_test(folder: Path):
     from PIL import Image, ImageTk
     from .vision import parse_placement
     from .analysis import analyze_position
+    from .board_reader import BoardReader
+    from .core import resource_root
     from .capture import capture_game  # Verify native capture imports are bundled.
     folder.mkdir(parents=True, exist_ok=True)
     result = {'passed': False, 'packaged': bool(getattr(sys, 'frozen', False))}
@@ -222,8 +224,17 @@ def smoke_test(folder: Path):
             raise RuntimeError('Bundled coaching analysis did not return a legal recommendation')
         if not coaching.winning_ideas:
             raise RuntimeError('Bundled coaching analysis did not return tactical ideas')
+        fixture_board = chess.Board()
+        fixture_board.push_uci('e2e4')
+        fixture_board.push_uci('c7c5')
+        with Image.open(resource_root() / 'validation' / 'vision-known-board.png') as fixture:
+            board_image = fixture.crop((40, 40, 680, 680))
+        reader = BoardReader().fit(board_image, fixture_board)
+        if reader.read(board_image) != fixture_board.board_fen():
+            raise RuntimeError('Bundled 2D board-reader calibration check failed')
         result.update({'passed': True, 'moves': moves, 'tk': root.tk.call('info', 'patchlevel'),
                        'pillow': Image.__version__, 'vision_parser': 'passed',
+                       'calibrated_2d_reader': 'passed on bundled labeled board fixture',
                        'coaching': {'best_input': coaching.candidates[0].uci, 'candidates': len(coaching.candidates),
                                     'winning_ideas': len(coaching.winning_ideas)},
                        'ollama_inference': 'not run; requires separately installed model'})
