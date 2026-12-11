@@ -1,0 +1,6 @@
+{
+  "model": "gemma3:4b",
+  "recognized_correctly": false,
+  "error": "Uncertain board reading: The board is partially visible, and the orientation is not fully clear. The camera hint indicates white at the bottom, but the exact coordinates of some pieces are unclear.",
+  "elapsed_seconds": 112.92
+}

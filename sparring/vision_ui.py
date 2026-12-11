@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 from PIL import ImageTk
 
 from .capture import capture_game
-from .vision import Consensus, ORIENTATIONS, VisionError, VisionSettings, match_position, read_position
+from .vision import Consensus, ORIENTATIONS, VisionError, VisionSettings, match_sequence, read_position
 from . import windows
 
 
@@ -16,7 +16,7 @@ class VisionControls:
     def init_vision(self):
         self.vision_enabled = tk.BooleanVar(value=False)
         self.vision_settings = VisionSettings()
-        self.vision_status = tk.StringVar(value='Screen reading off — opponent moves are entered manually.')
+        self.vision_status = tk.StringVar(value='Screen reading off — enter observed moves manually.')
         self.vision_results = queue.Queue()
         self.vision_busy = False
         self.vision_due = 0.0
@@ -28,9 +28,10 @@ class VisionControls:
     def build_vision_ui(self, outer):
         line = ttk.Frame(outer)
         line.pack(fill='x', pady=(8, 0))
-        ttk.Checkbutton(line, text='Read opponent moves from screen (local Ollama)',
+        ttk.Checkbutton(line, text='Watch game from screen (local Ollama)',
                         variable=self.vision_enabled, command=self.change_vision).pack(side='left')
         ttk.Button(line, text='Vision settings / board crop', command=self.configure_vision).pack(side='left', padx=8)
+        ttk.Button(line, text='Sync current game', command=self.sync_current_game).pack(side='left')
         ttk.Label(outer, textvariable=self.vision_status, wraplength=800).pack(anchor='w', pady=(4, 0))
 
     def invalidate_vision(self):
@@ -43,7 +44,7 @@ class VisionControls:
     def change_vision(self):
         self.pause('Paused: screen-reading mode changed. Press F8 after checking both boards.')
         self.vision_status.set('Ollama screen reading enabled. Keep the full board visible in your game.'
-                               if self.vision_enabled.get() else 'Screen reading off — enter opponent moves manually.')
+                               if self.vision_enabled.get() else 'Screen reading off — enter observed moves manually.')
         try:
             self.save_settings()
         except (ValueError, OSError) as exc:
@@ -199,18 +200,24 @@ class VisionControls:
 
     def accept_vision(self, placement):
         try:
-            move = match_position(self.session.board, placement, self.session.bot_color)
+            moves = match_sequence(self.session.board, placement, self.session.bot_color,
+                                   allow_own_moves=self.advice_only.get())
             if not self.vision_consensus.observe(self.session.board.fen(), placement):
                 self.vision_status.set('First valid reading. Waiting for a fresh matching reading…')
                 return
             self.vision_failures = 0
             self.screen_verified = True
-            if move is not None:
-                self.session.push(move, 'Opponent move detected from two matching local Ollama readings')
+            if moves:
+                for move in moves:
+                    is_opponent = self.session.board.turn != self.session.bot_color
+                    who = 'Opponent' if is_opponent else 'Your'
+                    self.session.push(move, f'{who} move detected from two matching local Ollama readings')
+                self.invalidate_analysis()
                 self.vision_consensus.reset()
                 self.render()
-                self.status.set(f'Opponent move seen: {move.uci()}.')
-                self.vision_status.set(f'Confirmed opponent move {move.uci()}; asking Stockfish for a reply.')
+                coordinates = ', '.join(move.uci() for move in moves)
+                self.status.set(f'Move(s) seen: {coordinates}.')
+                self.vision_status.set(f'Confirmed {coordinates}; updating full-strength analysis.')
             else:
                 self.vision_status.set('Screen matches tracked position. Watching for the opponent move.')
             self.maybe_play()

@@ -30,6 +30,7 @@ class ControllerTests(unittest.TestCase):
             self.skipTest(f'Tcl/Tk desktop unavailable: {exc}')
         self.root.withdraw()
         self.app = App(self.root)
+        self.app.advice_only.set(False)
         self.addCleanup(self.app.close)
         self.app.target = Window(123, 456, 'Test game')
 
@@ -139,6 +140,51 @@ class ControllerTests(unittest.TestCase):
         self.app.new_game()
         self.assertNotIn('WhiteElo', self.app.session.game.headers)
         self.assertEqual(self.app.session.game.headers['EngineStrength'], 'Full strength')
+
+    def test_advice_mode_cannot_send_keys_or_commit_a_suggestion(self):
+        self.pending_move()
+        self.app.advice_only.set(True)
+        self.app.sending = True
+        with patch('sparring.app.windows.press') as press, patch('sparring.app.windows.focus') as focus:
+            self.app.begin_send()
+            self.app.send_next()
+            press.assert_not_called()
+            focus.assert_not_called()
+        self.assertFalse(self.app.session.board.move_stack)
+
+    def test_advice_mode_observes_users_own_screen_move(self):
+        self.app.advice_only.set(True)
+        self.app.active = True
+        after = self.app.session.board.copy()
+        after.push_uci('e2e4')
+        with patch.object(self.app, 'maybe_play'):
+            self.app.accept_vision(after.board_fen())
+            with patch('sparring.vision.time.monotonic', return_value=self.app.vision_consensus.first_seen + 1):
+                self.app.accept_vision(after.board_fen())
+        self.assertEqual(self.app.session.board.peek().uci(), 'e2e4')
+        self.assertEqual(self.app.session.board.turn, chess.BLACK)
+
+    def test_current_game_sync_preserves_fen_and_starts_new_pgn(self):
+        original = self.app.session.path
+        board = chess.Board()
+        board.push_uci('e2e4')
+        board.push_uci('c7c5')
+        with patch.object(self.app, 'request_analysis'):
+            self.app.use_position(board)
+        self.assertNotEqual(self.app.session.path, original)
+        self.assertTrue(original.exists())
+        self.assertEqual(self.app.session.board.fen(), board.fen())
+        self.assertEqual(self.app.session.game.headers['SetUp'], '1')
+        self.assertFalse(self.app.session.board.move_stack)
+
+    def test_stale_analysis_does_not_replace_current_recommendation(self):
+        old = (self.app.epoch, self.app.analysis_generation, self.app.session.board.fen(), 1, chess.WHITE)
+        self.app.analysis_requested = old
+        self.app.session.push(chess.Move.from_uci('e2e4'))
+        self.app.analysis_results.put((old, None, RuntimeError('stale failure')))
+        self.app.advice_text.set('Current position')
+        self.app.poll_analysis()
+        self.assertEqual(self.app.advice_text.get(), 'Current position')
 
 
 if __name__ == '__main__':

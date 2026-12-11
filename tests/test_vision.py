@@ -10,7 +10,7 @@ import chess
 from PIL import Image
 
 from sparring.core import Settings, configure_engine, open_engine, engine_path, choose_move
-from sparring.vision import (Consensus, VisionError, VisionSettings, match_position,
+from sparring.vision import (Consensus, VisionError, VisionSettings, match_position, match_sequence,
                              parse_placement, read_position)
 
 
@@ -19,6 +19,23 @@ def response_for(board, confident=True):
 
 
 class VisionRules(unittest.TestCase):
+    def test_explicit_piece_grid_converts_to_placement_without_history(self):
+        ranks = ['rnbqkbnr', 'pp.ppppp', '........', '..p.....',
+                 '....P...', '........', 'PPPP.PPP', 'RNBQKBNR']
+        result = parse_placement(json.dumps({'ranks': ranks, 'confident': True}))
+        self.assertEqual(result, 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR')
+        with self.assertRaises(VisionError):
+            parse_placement(json.dumps({'ranks': ['........'] * 7, 'confident': True}))
+    def test_coaching_recovers_a_unique_user_and_opponent_pair(self):
+        board = chess.Board()
+        after = board.copy()
+        after.push_uci('e2e4')
+        after.push_uci('c7c5')
+        moves = match_sequence(board, after.board_fen(), chess.WHITE, allow_own_moves=True)
+        self.assertEqual([m.uci() for m in moves], ['e2e4', 'c7c5'])
+        with self.assertRaises(VisionError):
+            match_sequence(board, after.board_fen(), chess.WHITE)
+
     def test_local_endpoint_and_crop_validation(self):
         for url in ('http://localhost:11434', 'http://127.0.0.1:11434', 'http://[::1]:11434'):
             VisionSettings(endpoint=url)

@@ -10,7 +10,7 @@ from urllib import error, request
 
 from PIL import Image
 
-from sparring.vision import NoRedirect, VisionSettings, read_position
+from sparring.vision import NoRedirect, VisionError, VisionSettings, read_position
 
 
 def main():
@@ -43,6 +43,9 @@ def main():
             with Image.open(args.image) as image:
                 print('Observed piece placement:', read_position(image, settings))
         return 0
+    except VisionError as exc:
+        print(f'Vision read rejected: {exc}')
+        return 1
     except (ValueError, OSError, error.URLError) as exc:
         print(f'Vision check failed: {exc}. Start Ollama and install the selected vision model.')
         return 1

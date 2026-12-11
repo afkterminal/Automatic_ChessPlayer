@@ -113,6 +113,7 @@ def verify(folder: Path, bot_color: chess.Color):
                                          'white' if bot_color else 'black'])
     root = tk.Tk()
     app = App(root, home=folder / 'app-data')
+    app.advice_only.set(False)
     app.color.set('White' if bot_color else 'Black')
     app.elo.set('2000')
     app.delay.set('10')
@@ -197,6 +198,7 @@ def smoke_test(folder: Path):
     """Check bundled runtimes without registering hotkeys or sending any keys."""
     from PIL import Image, ImageTk
     from .vision import parse_placement
+    from .analysis import analyze_position
     from .capture import capture_game  # Verify native capture imports are bundled.
     folder.mkdir(parents=True, exist_ok=True)
     result = {'passed': False, 'packaged': bool(getattr(sys, 'frozen', False))}
@@ -215,8 +217,12 @@ def smoke_test(folder: Path):
             moves['full' if full_strength else 'elo_2000'] = move.uci()
         placement = parse_placement(json.dumps({'confident': True, 'board_fen': board.board_fen()}))
         assert placement == board.board_fen()
+        coaching = analyze_position(board, 0.05, chess.WHITE)
+        if not coaching.candidates or chess.Move.from_uci(coaching.candidates[0].uci) not in board.legal_moves:
+            raise RuntimeError('Bundled coaching analysis did not return a legal recommendation')
         result.update({'passed': True, 'moves': moves, 'tk': root.tk.call('info', 'patchlevel'),
                        'pillow': Image.__version__, 'vision_parser': 'passed',
+                       'coaching': {'best_input': coaching.candidates[0].uci, 'candidates': len(coaching.candidates)},
                        'ollama_inference': 'not run; requires separately installed model'})
     except Exception as exc:
         result['error'] = str(exc)

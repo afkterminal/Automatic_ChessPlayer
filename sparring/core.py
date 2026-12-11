@@ -108,10 +108,10 @@ class GameSession:
         self.bot_color = bot_color
         self.save()
 
-    def parse_opponent(self, text: str) -> chess.Move:
+    def parse_opponent(self, text: str, allow_own_moves: bool = False) -> chess.Move:
         if self.board.is_game_over(claim_draw=True):
             raise ValueError('The game is over. Start a new game.')
-        if self.board.turn == self.bot_color:
+        if self.board.turn == self.bot_color and not allow_own_moves:
             raise ValueError('It is the bot\'s turn.')
         text = text.strip().lower()
         try:

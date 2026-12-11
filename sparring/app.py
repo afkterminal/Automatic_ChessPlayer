@@ -15,10 +15,11 @@ import chess
 from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
 from .vision import VisionSettings
 from .vision_ui import VisionControls
+from .analysis_ui import AnalysisControls
 from . import windows
 
 
-class App(VisionControls):
+class App(VisionControls, AnalysisControls):
     def __init__(self, root: tk.Tk, home: Path | None = None):
         self.root = root
         self.home = home or data_root()
@@ -51,6 +52,7 @@ class App(VisionControls):
         self.fen = tk.StringVar()
         self.window_name = tk.StringVar()
         self.init_vision()
+        self.init_analysis()
         self.load_settings()
         self.build_ui()
         self.refresh_windows()
@@ -75,13 +77,16 @@ class App(VisionControls):
                 ('Think time (s)', self.think, 9)]):
             ttk.Label(settings, text=label).grid(row=0, column=col * 2, padx=4)
             ttk.Entry(settings, textvariable=var, width=width).grid(row=0, column=col * 2 + 1, padx=4)
-        ttk.Label(settings, text='Bot side').grid(row=1, column=0, pady=8)
+        ttk.Label(settings, text='Your / bot side').grid(row=1, column=0, pady=8)
         ttk.Combobox(settings, textvariable=self.color, values=('White', 'Black'),
                      state='readonly', width=9).grid(row=1, column=1)
         ttk.Label(settings, text='Side applies on New game; settings apply on next search.').grid(
             row=1, column=2, columnspan=4, padx=8)
         ttk.Checkbutton(settings, text='Full-strength Stockfish (ignores Elo limit)',
                         variable=self.full_strength).grid(row=2, column=0, columnspan=6, sticky='w', padx=4)
+        ttk.Checkbutton(settings, text='Advice only — show best inputs; I make the moves',
+                        variable=self.advice_only, command=self.change_play_mode).grid(
+                            row=3, column=0, columnspan=6, sticky='w', padx=4)
         self.build_vision_ui(outer)
         target = ttk.Frame(outer)
         target.pack(fill='x', pady=10)
@@ -102,17 +107,22 @@ class App(VisionControls):
         center.pack(fill='both', expand=True)
         self.canvas = tk.Canvas(center, width=360, height=360, highlightthickness=0, bg='#f4f1e9')
         self.canvas.pack(side='left', anchor='n')
-        side = ttk.Frame(center, padding=(16, 0))
-        side.pack(side='left', fill='both', expand=True)
+        notebook = ttk.Notebook(center)
+        notebook.pack(side='left', fill='both', expand=True, padx=(16, 0))
+        analysis_tab = ttk.Frame(notebook, padding=10)
+        side = ttk.Frame(notebook, padding=10)
+        notebook.add(analysis_tab, text='Live analysis')
+        notebook.add(side, text='Moves / automatic play')
+        self.build_analysis_ui(analysis_tab)
         ttk.Label(side, textvariable=self.chosen, font=('Segoe UI', 12, 'bold')).pack(anchor='w')
         ttk.Label(side, textvariable=self.evaluation, wraplength=380).pack(anchor='w', pady=8)
         ttk.Label(side, text='Search evaluation before the move; positive favors White.',
                   wraplength=380).pack(anchor='w')
-        ttk.Label(side, text='Opponent move (coordinates + Enter)').pack(anchor='w', pady=(18, 4))
+        ttk.Label(side, text='Observed move (either side in advice mode)').pack(anchor='w', pady=(18, 4))
         self.move_entry = ttk.Entry(side, font=('Consolas', 14))
         self.move_entry.pack(fill='x')
         self.move_entry.bind('<Return>', lambda _: self.opponent_move())
-        ttk.Button(side, text='Submit opponent move', command=self.opponent_move).pack(anchor='w', pady=6)
+        ttk.Button(side, text='Submit observed move', command=self.opponent_move).pack(anchor='w', pady=6)
         ttk.Label(side, text='Examples: e2e4, e1g1 (castle), e7e8q (promote).\n'
                   'The bot types its move into the selected window and presses Enter.\n'
                   'Reset your game separately before New game.\n'
@@ -138,6 +148,7 @@ class App(VisionControls):
             self.full_strength.set(settings.full_strength)
             self.color.set('Black' if values.get('side') == 'Black' else 'White')
             self.vision_settings = VisionSettings(**values.get('vision', {}))
+            self.advice_only.set(values.get('advice_only', True) is not False)
             # Screen capture always starts opt-in for the current launch.
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -145,7 +156,7 @@ class App(VisionControls):
     def save_settings(self):
         from dataclasses import asdict
         values = {'engine': asdict(self.settings()), 'side': self.color.get(),
-                  'vision': asdict(self.vision_settings)}
+                  'vision': asdict(self.vision_settings), 'advice_only': self.advice_only.get()}
         (self.home / 'settings.json').write_text(json.dumps(values, indent=2))
 
     def refresh_windows(self):
@@ -182,10 +193,8 @@ class App(VisionControls):
             self.recovery = False
             self.stopped = False
             self.session = GameSession(self.home / 'games', self.color.get() == 'White', settings.elo)
-            self.session.game.headers['EngineStrength'] = strength_label(settings)
-            if settings.full_strength:
-                self.session.game.headers.pop('WhiteElo' if self.session.bot_color else 'BlackElo', None)
-            self.session.save()
+            self.configure_session_metadata()
+            self.invalidate_analysis()
             self.chosen.set('Chosen move: —')
             self.evaluation.set('Evaluation: —')
             self.status.set(f'New game — bot is {self.color.get()}, {strength_label(settings)}. Press F8 to start.')
@@ -210,7 +219,7 @@ class App(VisionControls):
             return
         try:
             self.settings()
-            if self.target is None:
+            if self.target is None and (self.vision_enabled.get() or not self.advice_only.get()):
                 raise ValueError('Select your game window first.')
             self.save_settings()
             self.active = True
@@ -238,6 +247,7 @@ class App(VisionControls):
     def stop(self):
         self.pause('Stopped; game saved. Use New game to restart.')
         self.stopped = True
+        self.invalidate_analysis()
         self.epoch += 1
         self.thinking = False
         self.pending = None
@@ -265,8 +275,9 @@ class App(VisionControls):
             self.status.set('Stopped. Use New game.')
             return
         try:
-            move = self.session.parse_opponent(self.move_entry.get())
+            move = self.session.parse_opponent(self.move_entry.get(), allow_own_moves=self.advice_only.get())
             self.session.push(move)
+            self.invalidate_analysis()
             self.screen_verified = False
             self.move_entry.delete(0, 'end')
             self.render()
@@ -282,10 +293,17 @@ class App(VisionControls):
     def maybe_play(self):
         board = self.session.board
         if board.is_game_over(claim_draw=True):
+            if self.active:
+                self.request_analysis()
             self.active = False
             self.status.set(f'Game over: {board.result(claim_draw=True)} — {self.session.game.headers["Termination"]}. PGN saved.')
             return
-        if not self.active or board.turn != self.session.bot_color or self.thinking or self.sending:
+        if not self.active:
+            return
+        if self.advice_only.get():
+            self.request_analysis()
+            return
+        if board.turn != self.session.bot_color or self.thinking or self.sending:
             return
         if self.vision_enabled.get() and not self.screen_verified:
             self.status.set('Waiting for two matching screen readings before the bot moves.')
@@ -338,9 +356,12 @@ class App(VisionControls):
         except queue.Empty:
             pass
         self.poll_vision()
+        self.poll_analysis()
         self.root.after(40, self.poll)
 
     def begin_send(self):
+        if self.advice_only.get():
+            return
         try:
             if self.target is None:
                 raise ValueError('Select your game window.')
@@ -354,7 +375,7 @@ class App(VisionControls):
 
     def send_next(self):
         self.job = None
-        if not self.active or not self.sending:
+        if not self.active or not self.sending or self.advice_only.get():
             return
         result, settings = self.pending
         text = result.move.uci() + '\n'
@@ -370,6 +391,7 @@ class App(VisionControls):
             self.pending = None
             self.session.push(result.move, f'{strength_label(settings)}; '
                               f'search eval {evaluation_text(result.info.get("score"))}')
+            self.invalidate_analysis()
             self.screen_verified = False
             self.vision_consensus.reset()
             self.render()
@@ -382,6 +404,16 @@ class App(VisionControls):
     def fail(self, exc):
         logging.error('%s', exc)
         self.pause(f'Paused: {exc}')
+
+    def configure_session_metadata(self):
+        settings = self.settings()
+        headers = self.session.game.headers
+        headers['EngineStrength'] = 'Full-strength coaching' if self.advice_only.get() else strength_label(settings)
+        if settings.full_strength or self.advice_only.get():
+            headers.pop('WhiteElo' if self.session.bot_color else 'BlackElo', None)
+        if self.advice_only.get():
+            headers['White' if self.session.bot_color else 'Black'] = 'Local Player'
+        self.session.save()
 
     def render(self):
         board = self.session.board

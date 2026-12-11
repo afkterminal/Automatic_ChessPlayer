@@ -4,7 +4,53 @@ A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
 
-## Run the app
+## Live coaching: see the game, suggest inputs, review the opponent
+
+The app now starts in **Advice only** mode. It watches the selected game window,
+tracks both players' moves, and shows the best coordinate input to enter yourself.
+It does not type while Advice only is enabled. Automatic sparring remains available
+by unchecking that option.
+
+1. Start Ollama with an installed vision model (default `gemma3:4b`). Select your
+   game's window and choose **your side** in the main window.
+2. For a fresh game, use **New game**. For a game already in progress, use **Sync
+   current game**: paste its complete FEN, or click **Read current board from
+   screen** to obtain two matching visual readings. The latter appends the turn,
+   castling rights, en-passant target and move counters you supply in the dialog.
+   Verify/correct the full FEN and confirm it before applying. These history
+   fields cannot be recovered from a board image. Sync starts a new PGN with
+   `SetUp`/`FEN` headers; it preserves the previous log and does not invent earlier
+   moves or repetition history.
+3. Configure **Vision settings / board crop**, then enable **Watch game from
+   screen (local Ollama)** and press F8. Keep the game foreground and the board
+   visible. Both your moves and the opponent's moves are checked against legal
+   successors and require two fresh matching readings. Coaching can recover a
+   unique pair of consecutive moves between readings; if more moves pass or
+   several sequences fit the board, pause and synchronize again.
+4. On **Live analysis**, your turn shows `e2e4 + Enter`-style input, SAN, evaluation,
+   up to three candidate moves and six-ply continuations. **Copy best input**
+   copies coordinates only, for you to paste and submit. When it is the opponent's
+   turn, the panel shows their expected best move and copying your input is blocked.
+5. After an observed opponent move, the panel compares it with a full-strength
+   Stockfish search, shows the preferred alternative and estimated evaluation
+   loss from the opponent's perspective. The review is also added to that move's
+   PGN comment. Mate scores are displayed as mate evaluations instead of an
+   artificial centipawn loss.
+
+Coaching always uses full-strength Stockfish, independently of the sparring Elo.
+Think time controls the current-position search; reviewing an opponent move adds
+two searches at half that time each. All searches run in background threads.
+**Analyze now** can analyze the tracked/imported position while paused, without
+a game window or Ollama. In screen mode, automatic analysis waits for visual
+confirmation. Manual observed-move entry supports either side in Advice only
+mode. No prior opponent move can be reviewed immediately after a midgame sync;
+reviews begin with the next observed opponent move.
+
+Move-quality labels are informal: estimated loss up to 0.20 pawns is close to
+best, up to 0.60 is an inaccuracy, up to 1.20 a mistake, and larger losses a large
+mistake. Short searches can disagree; these are estimates, not certified grades.
+
+## Automatic sparring mode
 
 Launch the included `starter.exe` in the repository root, or `dist/starter.exe` after building from source. Manual opponent entry needs no Python
 installation, engine download, or network connection. Optional screen reading
@@ -15,7 +61,8 @@ uses a separately installed local Ollama server and vision model (see below).
    Focus the input field in your game once so that it remembers keyboard focus.
 2. Select **White** or **Black**, then click **New game**. The setting selects the
    bot's side. New game resets this app; reset your game separately.
-3. Select your game's exact window from the dropdown. **Refresh** updates the list.
+3. Uncheck **Advice only** to let the bot type its moves. Select your game's exact
+   window from the dropdown. **Refresh** updates the list.
 4. Set Elo (1320–3190, default 2000), key delay (10–2000 ms, default 80), and
    thinking time (0.05–10 seconds per move, default 1). Settings are remembered.
 5. Press **F8** to start. When the bot is White it plays first. When it is Black,
@@ -57,13 +104,15 @@ not guaranteed. It has not yet been validated against your game's actual board.
    must be able to determine actual a–h/1–8 coordinates from the image; if labels
    are absent, Auto is intentionally asked to report uncertainty. Use White or
    Black at bottom only with a camera that stays in that orientation.
-6. Enable **Read opponent moves from screen (local Ollama)** and press **F8**.
+6. Enable **Watch game from screen (local Ollama)** and press **F8**.
    Keep the game foreground, fully visible, and unobscured. The app verifies the
-   initial screen before allowing the bot's first move. Manual entry remains
-   available as a fallback.
+   initial screen before allowing automatic moves or live coaching. Manual entry
+   remains available as a fallback.
 
-Ollama reports only a complete piece-placement FEN, not a move. The app checks
-the result against the tracked board and every legal opponent successor. Two
+Ollama reports an explicit eight-by-eight piece grid, converted locally to a
+piece-placement FEN. It does not choose a move. The app checks
+the result against the tracked board and legal successors (both sides in Advice
+only mode, the opponent only in automatic mode). Two
 separate captures/inferences must agree before a move is accepted. Castling,
 en passant, and underpromotions are matched through the complete board layout.
 Turn, castling rights, and move counters remain tracked by python-chess. Three
@@ -76,6 +125,14 @@ a legal successor. Start with supervised games. If the camera cannot show all
 pieces clearly, reset/synchronize and use manual entry. A wrong screen position
 is never accepted merely because the model called it confident. A game reset or
 multiple untracked moves must be resynchronized rather than inferred.
+
+**Current recognition limitation:** the installed `gemma3:4b` model failed the
+generated 2D board recognition checks during development. Its malformed or
+impossible layouts were rejected, and its other output did not reliably identify
+the moved pawns. Local inference also took tens of seconds on this machine.
+Automatic screen tracking should be treated as experimental, including for 3D
+boards. Verify the position and use FEN/manual observed-move entry for dependable
+coaching. Installing a model establishes availability, not recognition accuracy.
 
 Only the selected game client/crop is captured, while it is foreground. Images
 stay in memory and are sent to your local Ollama endpoint; screenshots are not
@@ -238,6 +295,8 @@ control, and opponent pool.
 Ollama protocol, placement validation, legal successor matching, and consensus.
 `capture.py`: selected-window capture. `vision_ui.py`: crop/configuration and
 nonblocking screen-reading controller. `verify.py`: isolated keyboard fixture.
+`analysis.py`: full-strength candidate searches, FEN validation and opponent
+review. `analysis_ui.py`: coaching controls and current-game synchronization.
 `strength_test.py`: 20-game runner. `tests/`: rules, controller, live engine, and
 local HTTP protocol regressions. The HTTP test uses a fixture response; it does
 not measure a real vision model's accuracy.
