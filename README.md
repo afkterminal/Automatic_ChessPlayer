@@ -16,6 +16,9 @@ automatic play. No external game window, typing, calibration or Ollama is needed
   your move or the opponent's. Selected pieces show legal destinations.
 - Legal moves immediately update the position, PGN, suggestions, opponent review
   and winning ideas. Analysis updates while you continue interacting with the board.
+- A **red arrow** shows Stockfish's best move for the side to move, from the
+  piece's square to its destination. It follows either board orientation and
+  refreshes after each move; old arrows disappear while the new position is analyzed.
 - Illegal moves and drops outside the board snap back without changing the game.
   Right-click or press Esc to cancel a selection.
 - Castling moves the rook automatically. En passant removes the captured pawn.

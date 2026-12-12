@@ -86,10 +86,35 @@ class AnalysisControls:
         self.analysis_generation += 1
         self.analysis_requested = None
         self.current_analysis = None
+        self.draw_best_move_arrow()
         self.advice_text.set('Position changed — waiting for analysis.')
         self.candidate_text.set('')
         self.review_text.set('Opponent review is pending for this position.')
         self.ideas_text.set('Waiting for analysis of this position.')
+
+    def draw_best_move_arrow(self):
+        """Overlay only a legal recommendation for the currently displayed position."""
+        if not hasattr(self, 'canvas'):
+            return
+        self.canvas.delete('best_move_arrow')
+        result = self.current_analysis
+        if (self.session is None or result is None or not result.candidates
+                or result.fen != self.session.board.fen()
+                or (self.live_bot_practice() and not self.screen_verified)):
+            return
+        try:
+            move = chess.Move.from_uci(result.candidates[0].uci)
+        except ValueError:
+            return
+        if move not in self.session.board.legal_moves:
+            return
+        source = self.board_square_center(move.from_square)
+        target = self.board_square_center(move.to_square)
+        self.canvas.create_line(*source, *target, fill='#d32f2f', width=5,
+                                arrow=tk.LAST, arrowshape=(12, 15, 6),
+                                tags=('best_move_arrow',))
+        if self.board_ghost is not None:
+            self.canvas.tag_raise(self.board_ghost)
 
     def change_play_mode(self):
         if self.bot_practice() or self.manual_board_profile():
@@ -167,6 +192,7 @@ class AnalysisControls:
                     self.advice_text.set(f'Analysis failed: {error}')
                     continue
                 self.current_analysis = result
+                self.draw_best_move_arrow()
                 if result.candidates:
                     top = result.candidates[0]
                     if self.session.board.turn == self.session.bot_color:

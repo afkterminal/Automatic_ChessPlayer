@@ -482,6 +482,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
             self.canvas.create_text(margin + col * 40 + 20, 350, text=chess.FILE_NAMES[file])
         self.fen.set(board.fen())
         self.draw_board_input()
+        self.draw_best_move_arrow()
         self.path_text.set(f'PGN saved after every move: {self.session.path}')
 
     def open_games(self):

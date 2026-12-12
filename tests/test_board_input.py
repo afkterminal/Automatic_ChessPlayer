@@ -9,6 +9,7 @@ import chess
 import chess.pgn
 
 from sparring.app import App
+from sparring.analysis import Candidate, PositionAnalysis
 from sparring.analysis_ui import BOARD_PROFILE
 from sparring.core import GameSession
 
@@ -47,6 +48,50 @@ class ManualBoardTests(unittest.TestCase):
         self.app.board_press(self.event(source))
         self.app.board_drag(self.event(target))
         self.app.board_release(self.event(target))
+
+    def recommendation(self, uci='g1f3', fen=None):
+        return PositionAnalysis(fen or self.app.session.board.fen(),
+                                (Candidate(uci, 'Nf3', '+0.20', 'Nf3 Nf6'),), '')
+
+    def test_best_move_arrow_follows_white_and_black_orientation(self):
+        for color in ('White', 'Black'):
+            with self.subTest(color=color):
+                self.app.color.set(color)
+                self.app.new_game()
+                self.app.current_analysis = self.recommendation()
+                self.app.render()
+                arrow, = self.app.canvas.find_withtag('best_move_arrow')
+                expected = (*self.app.board_square_center(chess.G1),
+                            *self.app.board_square_center(chess.F3))
+                self.assertEqual(self.app.canvas.coords(arrow), list(expected))
+                self.assertEqual(self.app.canvas.itemcget(arrow, 'fill'), '#d32f2f')
+                self.assertEqual(self.app.canvas.itemcget(arrow, 'arrow'), 'last')
+
+    def test_new_analysis_draws_arrow_without_changing_position(self):
+        fen = self.app.session.board.fen()
+        key = (self.app.epoch, self.app.analysis_generation, fen, 1.0, chess.WHITE)
+        self.app.analysis_requested = key
+        self.app.analysis_results.put((key, self.recommendation(), None))
+        self.app.poll_analysis()
+        self.assertTrue(self.app.canvas.find_withtag('best_move_arrow'))
+        self.assertEqual(self.app.session.board.fen(), fen)
+        self.drag(chess.E2, chess.E4)
+        self.assertFalse(self.app.canvas.find_withtag('best_move_arrow'))
+
+    def test_arrow_rejects_stale_illegal_and_empty_recommendations(self):
+        for result in (self.recommendation(fen=chess.Board().mirror().fen()),
+                       self.recommendation('e2e5'), self.recommendation('invalid'),
+                       PositionAnalysis(self.app.session.board.fen(), (), '')):
+            self.app.current_analysis = result
+            self.app.draw_best_move_arrow()
+            self.assertFalse(self.app.canvas.find_withtag('best_move_arrow'))
+
+    def test_invalidating_analysis_removes_arrow_immediately(self):
+        self.app.current_analysis = self.recommendation()
+        self.app.draw_best_move_arrow()
+        self.assertTrue(self.app.canvas.find_withtag('best_move_arrow'))
+        self.app.invalidate_analysis()
+        self.assertFalse(self.app.canvas.find_withtag('best_move_arrow'))
 
     def test_click_move_records_your_and_opponents_moves_and_analyzes(self):
         self.click(chess.E2)
