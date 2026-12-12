@@ -16,6 +16,7 @@ from . import windows
 LOCAL_PROFILE = 'Local game'
 BOT_PROFILE = 'Chess.com computer bots — manual'
 LIVE_PROFILE = 'Chess.com computer bots — live screen'
+BOARD_PROFILE = 'Manual board — move both sides'
 
 
 class AnalysisControls:
@@ -61,17 +62,21 @@ class AnalysisControls:
         return self.practice_profile.get() in (BOT_PROFILE, LIVE_PROFILE)
 
     def manual_bot_practice(self):
-        return self.practice_profile.get() == BOT_PROFILE
+        return self.practice_profile.get() in (BOT_PROFILE, BOARD_PROFILE)
+
+    def manual_board_profile(self):
+        return self.practice_profile.get() == BOARD_PROFILE
 
     def live_bot_practice(self):
         return self.practice_profile.get() == LIVE_PROFILE
 
     def change_profile(self, _=None):
-        if self.bot_practice():
+        if self.bot_practice() or self.manual_board_profile():
             self.advice_only.set(True)
             self.vision_enabled.set(False)
         self.change_play_mode()
-        self.status.set('Live profile: select the browser window and click Calibrate live board.' if self.live_bot_practice()
+        self.status.set('Manual board: drag pieces or click source and destination; move both sides in turn.' if self.manual_board_profile()
+                        else 'Live profile: select the browser window and click Calibrate live board.' if self.live_bot_practice()
                         else 'Bot practice: record both sides’ moves in order; play suggestions manually on the board.'
                         if self.manual_bot_practice() else 'Local game profile selected. Press F8 to resume.')
         if not self.stopped and not self.live_bot_practice():
@@ -87,7 +92,7 @@ class AnalysisControls:
         self.ideas_text.set('Waiting for analysis of this position.')
 
     def change_play_mode(self):
-        if self.bot_practice():
+        if self.bot_practice() or self.manual_board_profile():
             self.advice_only.set(True)
             self.vision_enabled.set(False)
         self.pause('Paused: play mode changed. Press F8 to resume.')
@@ -113,8 +118,9 @@ class AnalysisControls:
             return
         self.root.clipboard_clear()
         top = self.current_analysis.candidates[0]
-        self.root.clipboard_append(top.san if self.bot_practice() else top.uci)
-        self.status.set('Copied move notation. Make the move manually on the bot board.' if self.bot_practice()
+        self.root.clipboard_append(top.san if self.bot_practice() or self.manual_board_profile() else top.uci)
+        self.status.set('Copied move notation. Move the piece on the displayed board when ready.' if self.manual_board_profile()
+                        else 'Copied move notation. Make the move manually on the bot board.' if self.bot_practice()
                         else 'Copied coordinates. Paste into your game and press Enter.')
 
     def request_analysis(self, force=False):
@@ -164,7 +170,7 @@ class AnalysisControls:
                 if result.candidates:
                     top = result.candidates[0]
                     if self.session.board.turn == self.session.bot_color:
-                        instruction = (f'Play {top.san}: {top.uci[:2]} → {top.uci[2:4]}' if self.bot_practice()
+                        instruction = (f'Play {top.san}: {top.uci[:2]} → {top.uci[2:4]}' if self.bot_practice() or self.manual_board_profile()
                                        else f'Enter {top.uci} + Enter')
                         self.advice_text.set(f'{instruction}\n{top.san} · {top.evaluation}')
                     else:

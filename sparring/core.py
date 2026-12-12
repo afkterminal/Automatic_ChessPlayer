@@ -144,6 +144,19 @@ class GameSession:
             self.game.headers['Termination'] = reason
         self.save()
 
+    def undo(self) -> chess.Move:
+        if not self.board.move_stack or self.node is self.game:
+            raise ValueError('No recorded move to undo.')
+        move = self.board.pop()
+        old_node = self.node
+        self.node = old_node.parent
+        self.node.remove_variation(old_node)
+        outcome = self.board.outcome(claim_draw=True)
+        self.game.headers['Result'] = outcome.result() if outcome else '*'
+        self.game.headers['Termination'] = outcome.termination.name.lower() if outcome else 'unterminated'
+        self.save()
+        return move
+
     def save(self) -> None:
         # Never append duplicate games. A crash leaves either the old or new valid PGN.
         temporary = self.path.with_suffix('.pgn.tmp')

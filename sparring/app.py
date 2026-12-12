@@ -15,12 +15,13 @@ import chess
 from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
 from .vision import VisionSettings
 from .vision_ui import VisionControls
-from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE, LIVE_PROFILE
+from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE, LIVE_PROFILE, BOARD_PROFILE
 from .board_reader_ui import BoardReaderControls
+from .board_input import BoardInputControls
 from . import windows
 
 
-class App(VisionControls, AnalysisControls, BoardReaderControls):
+class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputControls):
     def __init__(self, root: tk.Tk, home: Path | None = None):
         self.root = root
         self.home = home or data_root()
@@ -54,6 +55,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
         self.window_name = tk.StringVar()
         self.init_vision()
         self.init_analysis()
+        self.init_board_input()
         self.load_settings()
         self.build_ui()
         self.refresh_windows()
@@ -77,7 +79,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
         profile_row.pack(fill='x', pady=(6, 0))
         ttk.Label(profile_row, text='Practice profile').pack(side='left')
         profile_box = ttk.Combobox(profile_row, textvariable=self.practice_profile,
-                                  values=(LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE), state='readonly', width=42)
+                                  values=(BOARD_PROFILE, LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE), state='readonly', width=42)
         profile_box.pack(side='left', padx=8)
         profile_box.bind('<<ComboboxSelected>>', self.change_profile)
         for col, (label, var, width) in enumerate([
@@ -113,8 +115,14 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
                   font=('Segoe UI', 10, 'bold')).pack(anchor='w', pady=10)
         center = ttk.Frame(outer)
         center.pack(fill='both', expand=True)
-        self.canvas = tk.Canvas(center, width=360, height=360, highlightthickness=0, bg='#f4f1e9')
-        self.canvas.pack(side='left', anchor='n')
+        board_panel = ttk.Frame(center)
+        board_panel.pack(side='left', anchor='n')
+        self.build_board_toolbar(board_panel)
+        self.canvas = tk.Canvas(board_panel, width=360, height=360, highlightthickness=0, bg='#f4f1e9')
+        self.canvas.pack()
+        self.bind_board_input()
+        ttk.Label(board_panel, text='Drag a piece, or click source then destination.\nRight-click / Esc cancels selection.',
+                  wraplength=350).pack(anchor='w', pady=6)
         notebook = ttk.Notebook(center)
         notebook.pack(side='left', fill='both', expand=True, padx=(16, 0))
         analysis_tab = ttk.Frame(notebook, padding=10)
@@ -158,8 +166,8 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
             self.vision_settings = VisionSettings(**values.get('vision', {}))
             self.advice_only.set(values.get('advice_only', True) is not False)
             profile = values.get('practice_profile', LOCAL_PROFILE)
-            self.practice_profile.set(profile if profile in (LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE) else LOCAL_PROFILE)
-            if self.bot_practice():
+            self.practice_profile.set(profile if profile in (LOCAL_PROFILE, BOT_PROFILE, LIVE_PROFILE, BOARD_PROFILE) else LOCAL_PROFILE)
+            if self.bot_practice() or self.manual_board_profile():
                 self.advice_only.set(True)
                 self.vision_enabled.set(False)
             # Screen capture always starts opt-in for the current launch.
@@ -240,12 +248,12 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
                     raise ValueError('The selected window changed. Calibrate its board before starting.')
                 self.advice_only.set(True)
                 self.vision_enabled.set(True)
-            if (self.target is None and not self.bot_practice()
+            if (self.target is None and not self.bot_practice() and not self.manual_board_profile()
                     and (self.vision_enabled.get() or not self.advice_only.get())):
                 raise ValueError('Select your game window first.')
             self.save_settings()
             self.active = True
-            if self.vision_enabled.get() and not self.bot_practice():
+            if self.vision_enabled.get() and not self.bot_practice() and not self.manual_board_profile():
                 windows.focus(self.target)
                 self.vision_due = time.monotonic() + 0.5
             self.status.set('Running. Waiting for opponent move.' if
@@ -298,16 +306,16 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
             return
         try:
             move = self.session.parse_opponent(self.move_entry.get(),
-                                               allow_own_moves=self.advice_only.get() or self.bot_practice())
+                                               allow_own_moves=self.advice_only.get() or self.bot_practice() or self.manual_board_profile())
             self.session.push(move)
             self.invalidate_analysis()
             self.screen_verified = False
             self.move_entry.delete(0, 'end')
             self.render()
-            self.status.set('Move recorded. Updating analysis.' if self.bot_practice() else
+            self.status.set('Move recorded. Updating analysis.' if self.bot_practice() or self.manual_board_profile() else
                             'Move accepted.' if self.active else 'Move accepted; paused. F8 resumes.')
             self.maybe_play()
-            if self.bot_practice():
+            if self.bot_practice() or self.manual_board_profile():
                 self.request_analysis(force=True)
         except ValueError as exc:
             self.status.set(str(exc))
@@ -326,7 +334,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
             return
         if not self.active:
             return
-        if self.advice_only.get() or self.bot_practice():
+        if self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
             self.request_analysis()
             return
         if board.turn != self.session.bot_color or self.thinking or self.sending:
@@ -386,7 +394,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
         self.root.after(40, self.poll)
 
     def begin_send(self):
-        if self.advice_only.get() or self.bot_practice():
+        if self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
             return
         try:
             if self.target is None:
@@ -401,7 +409,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
 
     def send_next(self):
         self.job = None
-        if not self.active or not self.sending or self.advice_only.get() or self.bot_practice():
+        if not self.active or not self.sending or self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
             return
         result, settings = self.pending
         text = result.move.uci() + '\n'
@@ -442,11 +450,19 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
         if self.bot_practice():
             headers['Event'] = 'Computer bot practice — manually entered moves'
             headers['Site'] = 'Chess.com computer bots'
+        if self.manual_board_profile():
+            headers['Event'] = 'Manual board coaching'
+            headers['Site'] = 'Local interactive board'
         self.session.save()
 
     def render(self):
         board = self.session.board
         self.canvas.delete('all')
+        self.piece_items = {}
+        self.board_ghost = None
+        if self.board_press_fen is not None and (self.board_press_fen != board.fen() or self.board_press_epoch != self.epoch):
+            self.board_selected = None
+            self.clear_board_pointer()
         square_size, margin = 40, 20
         for row in range(8):
             for col in range(8):
@@ -457,14 +473,15 @@ class App(VisionControls, AnalysisControls, BoardReaderControls):
                                              fill='#e8dfcc' if (row + col) % 2 == 0 else '#779181', outline='')
                 piece = board.piece_at(chess.square(file, rank))
                 if piece:
-                    self.canvas.create_text(x + 20, y + 20, text=piece.unicode_symbol(),
-                                            font=('Segoe UI Symbol', 29), fill='#161f24')
+                    self.piece_items[chess.square(file, rank)] = self.canvas.create_text(
+                        x + 20, y + 20, text=piece.unicode_symbol(), font=('Segoe UI Symbol', 29), fill='#161f24')
             rank = 8 - row if self.session.bot_color else row + 1
             self.canvas.create_text(9, margin + row * 40 + 20, text=str(rank))
         for col in range(8):
             file = col if self.session.bot_color else 7 - col
             self.canvas.create_text(margin + col * 40 + 20, 350, text=chess.FILE_NAMES[file])
         self.fen.set(board.fen())
+        self.draw_board_input()
         self.path_text.set(f'PGN saved after every move: {self.session.path}')
 
     def open_games(self):

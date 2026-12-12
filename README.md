@@ -4,6 +4,31 @@ A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
 
+## Move the pieces directly on the app's board
+
+Click **Move both sides manually** above the displayed board, or choose **Manual
+board — move both sides** in Practice profile. This pauses screen watching and
+automatic play. No external game window, typing, calibration or Ollama is needed.
+
+- **Drag and drop** a piece onto its destination, or **click the piece then click
+  its destination**. Move both your pieces and the opponent's pieces in turn.
+- The label above the board shows **White/Black to move** and whether that is
+  your move or the opponent's. Selected pieces show legal destinations.
+- Legal moves immediately update the position, PGN, suggestions, opponent review
+  and winning ideas. Analysis updates while you continue interacting with the board.
+- Illegal moves and drops outside the board snap back without changing the game.
+  Right-click or press Esc to cancel a selection.
+- Castling moves the rook automatically. En passant removes the captured pawn.
+  Promotions open a **Queen / Rook / Bishop / Knight** chooser; Cancel keeps the
+  original position.
+- **Undo last move** corrects either side's last recorded move, updates the PGN,
+  restores the side to move and refreshes analysis. It also works after checkmate.
+
+The board follows your selected side's orientation, so playing as Black works as
+well. Use **New game** for the initial position or **Sync current game** with a
+complete FEN for a game already in progress. These gestures record moves on the
+bot's own displayed board; they do not click or move pieces in another application.
+
 ## Automatic live board watching — no move typing
 
 Choose **Chess.com computer bots — live screen** for the automatic, read-only 2D
