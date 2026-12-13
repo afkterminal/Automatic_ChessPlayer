@@ -39,6 +39,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         self.session = None
         self.closed = False
         self.job = None
+        self.first_run_notice_seen = False
         root.title('Chess Sparring — local game')
         root.minsize(860, 720)
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -65,7 +66,22 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
             self.hotkeys = None
             messagebox.showerror('Hotkeys unavailable', str(exc))
         self.new_game(initial=True)
+        self.show_first_run_notice()
         root.after(40, self.poll)
+
+    def show_first_run_notice(self):
+        if self.first_run_notice_seen:
+            return
+        messagebox.showinfo('Welcome to Chess Sparring',
+                            'This app analyzes chess positions with local Stockfish. It can use global hotkeys, '
+                            'type moves into your selected game window, and read a visible board.\n\n'
+                            'Screen capture is OFF by default on each launch. Nothing is uploaded; '
+                            'games and settings are saved locally.', parent=self.root)
+        self.first_run_notice_seen = True
+        try:
+            self.save_settings()
+        except (OSError, ValueError) as exc:
+            self.fail(exc)
 
     def build_ui(self):
         outer = ttk.Frame(self.root, padding=16)
@@ -157,6 +173,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
     def load_settings(self):
         try:
             values = json.loads((self.home / 'settings.json').read_text())
+            self.first_run_notice_seen = values.get('first_run_notice_seen') is True
             settings = Settings(**values['engine'])
             self.elo.set(str(settings.elo))
             self.delay.set(str(settings.key_delay_ms))
@@ -179,6 +196,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         values = {'engine': asdict(self.settings()), 'side': self.color.get(),
                   'vision': asdict(self.vision_settings), 'advice_only': self.advice_only.get(),
                   'practice_profile': self.practice_profile.get()}
+        values['first_run_notice_seen'] = self.first_run_notice_seen
         (self.home / 'settings.json').write_text(json.dumps(values, indent=2))
 
     def refresh_windows(self):

@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
+import gc
 import tkinter as tk
 import unittest
 from unittest.mock import patch
@@ -15,10 +16,17 @@ from sparring.core import GameSession
 
 
 class ManualBoardTests(unittest.TestCase):
+    def close_app(self):
+        self.app.close()
+        self.app = None
+        self.root = None
+        gc.collect()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         for context in (patch('sparring.app.data_root', return_value=Path(self.temp.name)),
+                        patch('sparring.app.messagebox.showinfo'),
                         patch('sparring.app.windows.Hotkeys'),
                         patch('sparring.app.windows.list_windows', return_value=[])):
             context.start()
@@ -29,7 +37,7 @@ class ManualBoardTests(unittest.TestCase):
             self.skipTest(str(exc))
         self.root.withdraw()
         self.app = App(self.root)
-        self.addCleanup(self.app.close)
+        self.addCleanup(self.close_app)
         self.app.practice_profile.set(BOARD_PROFILE)
         self.app.advice_only.set(True)
         self.analysis = patch.object(self.app, 'request_analysis').start()

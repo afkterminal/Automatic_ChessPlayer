@@ -4,6 +4,10 @@ A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
 
+SmartScreen or antivirus may warn because this unsigned one-file app uses global hotkeys,
+SendInput keyboard injection and screen capture. Verify the checksum before running it;
+Windows version information identifies the project but is not a code signature.
+
 ## Verify your download
 
 Clone with Git LFS installed (`git lfs install`), or download `starter.exe` from

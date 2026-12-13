@@ -3,6 +3,8 @@ setlocal
 cd /d "%~dp0"
 set "PYINSTALLER_CONFIG_DIR=%CD%\.tools\pyinstaller"
 set "DIST_DIR=dist"
+set "ICON_ARG="
+if exist assets\app.ico set ICON_ARG=--icon "assets\app.ico"
 if not "%~1"=="" set "DIST_DIR=%~1"
 set "PYTHON_EXE="
 if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
@@ -28,8 +30,9 @@ if not exist engine\stockfish.exe (
 )
 if not exist engine\Stockfish-source.zip goto fail
 "%PYTHON_EXE%" -m unittest discover -s tests -v
+if not errorlevel 0 goto fail
 if errorlevel 1 goto fail
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --distpath "%DIST_DIR%" --name starter --add-binary "engine\stockfish.exe;engine" --add-data "engine\Stockfish-COPYING.txt;engine" --add-data "engine\Stockfish-source.zip;engine" --add-data "engine\manifest.json;engine" --add-data "validation\vision-known-board.png;validation" --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." main.py
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --version-file windows_version_info.txt %ICON_ARG% --distpath "%DIST_DIR%" --name starter --add-binary "engine\stockfish.exe;engine" --add-data "engine\Stockfish-COPYING.txt;engine" --add-data "engine\Stockfish-source.zip;engine" --add-data "engine\manifest.json;engine" --add-data "validation\vision-known-board.png;validation" --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." main.py
 if errorlevel 1 goto fail
 echo.
 "%PYTHON_EXE%" tools\record_build.py "%DIST_DIR%\starter.exe"
