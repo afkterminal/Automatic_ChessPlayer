@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import uuid
 from dataclasses import dataclass
@@ -17,6 +18,10 @@ def resource_root() -> Path:
 
 
 def engine_path() -> Path:
+    if os.environ.get('STOCKFISH_PATH'):
+        return Path(os.environ['STOCKFISH_PATH'])
+    if os.name != 'nt':
+        return Path(shutil.which('stockfish') or '/usr/games/stockfish')
     return resource_root() / 'engine' / 'stockfish.exe'
 
 

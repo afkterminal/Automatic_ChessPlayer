@@ -1,6 +1,7 @@
 """Controller regressions. Requires an interactive Windows desktop and Tcl/Tk."""
 from pathlib import Path
 import queue
+import os
 import json
 import gc
 import tempfile
@@ -19,6 +20,7 @@ from sparring.analysis import Candidate, PositionAnalysis
 from sparring.vision import VisionError
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows desktop controller')
 class ControllerTests(unittest.TestCase):
     def test_automatic_typing_decline_prevents_search_and_input(self):
         self.app.active = True

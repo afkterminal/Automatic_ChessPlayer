@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import gc
+import os
 import tkinter as tk
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from sparring.analysis_ui import BOARD_PROFILE
 from sparring.core import GameSession
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows desktop board gestures')
 class ManualBoardTests(unittest.TestCase):
     def close_app(self):
         self.app.close()
