@@ -192,6 +192,7 @@ class BoardInputControls:
         self.opponent_move()
 
     def undo_board_move(self):
+        from .core import engine_manager
         if not self.manual_board_profile():
             self.status.set('Select Move both sides manually before undoing recorded board moves.')
             return
@@ -203,6 +204,7 @@ class BoardInputControls:
             return
         try:
             self.epoch += 1
+            engine_manager.reset()
             self.session.undo()
             self.invalidate_vision()
             self.invalidate_analysis()

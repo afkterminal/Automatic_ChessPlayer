@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 import chess
 import chess.engine
@@ -9,6 +9,17 @@ from sparring.core import engine_path
 
 
 class CoachingRules(unittest.TestCase):
+    def test_analysis_threads_and_hash_are_configurable(self):
+        from sparring.core import EngineManager
+        engine = Mock()
+        engine.options = {'UCI_Elo': Mock(min=1320, max=3190), 'UCI_LimitStrength': Mock()}
+        engine.analyse.return_value = []
+        manager = EngineManager(lambda: engine)
+        self.addCleanup(manager.close)
+        with patch('sparring.analysis.engine_manager', manager):
+            analyze_position(chess.Board(), 0.05, chess.WHITE, threads=2, hash_mb=256)
+        self.assertEqual(engine.configure.call_args.args[0], {'Threads': 2, 'Hash': 256})
+
     def test_winning_ideas_identify_mate_and_expected_reply(self):
         board = chess.Board('7k/5K2/6Q1/8/8/8/8/8 w - - 0 1')
         mate = chess.Move.from_uci('g6g7')

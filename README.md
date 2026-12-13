@@ -40,6 +40,11 @@ the workflow dispatches validation on that PR branch without pushing to main.
 
 ## Rebuild the executable
 
+Analysis uses one managed Stockfish process, up to four CPU threads by default
+and 128 MB Hash; both can be changed in the UI. Sparring always uses one thread.
+**Beginner** uses Skill Level 0–19 and a configurable depth cap, independently
+of the Elo setting; it has no claimed Elo. Full-strength and Beginner are exclusive.
+
 The committed `starter.exe` may lag behind `main`; check its source commit in
 `BUILD_INFO.txt`. On Windows, run `build_exe.bat` with Python 3.12–3.14 installed.
 It tests the source and creates `dist/starter.exe` as one file, plus checksum and

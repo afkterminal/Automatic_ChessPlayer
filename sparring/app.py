@@ -12,7 +12,8 @@ from tkinter import messagebox, ttk
 
 import chess
 
-from .core import GameSession, Settings, choose_move, data_root, evaluation_text, strength_label
+from .core import (GameSession, Settings, choose_move, data_root, evaluation_text, strength_label,
+                   engine_manager, StaleEngineResult, DEFAULT_ANALYSIS_THREADS)
 from .vision import VisionSettings
 from .vision_ui import VisionControls
 from .analysis_ui import AnalysisControls, BOT_PROFILE, LOCAL_PROFILE, LIVE_PROFILE, BOARD_PROFILE
@@ -48,6 +49,11 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         self.delay = tk.StringVar(value='80')
         self.think = tk.StringVar(value='1.0')
         self.full_strength = tk.BooleanVar(value=False)
+        self.beginner = tk.BooleanVar(value=False)
+        self.skill_level = tk.StringVar(value='0')
+        self.beginner_depth = tk.StringVar(value='4')
+        self.analysis_threads = tk.StringVar(value=str(DEFAULT_ANALYSIS_THREADS))
+        self.analysis_hash_mb = tk.StringVar(value='128')
         self.color = tk.StringVar(value='White')
         self.status = tk.StringVar(value='Paused')
         self.chosen = tk.StringVar(value='Chosen move: —')
@@ -128,7 +134,15 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         ttk.Label(settings, text='Side applies on New game; settings apply on next search.').grid(
             row=1, column=2, columnspan=4, padx=8)
         ttk.Checkbutton(settings, text='Full-strength Stockfish (ignores Elo limit)',
-                        variable=self.full_strength).grid(row=2, column=0, columnspan=6, sticky='w', padx=4)
+                        variable=self.full_strength, command=lambda: self.beginner.set(False)).grid(row=2, column=0, columnspan=6, sticky='w', padx=4)
+        beginner_row = ttk.Frame(settings)
+        beginner_row.grid(row=4, column=0, columnspan=6, sticky='w')
+        ttk.Checkbutton(beginner_row, text='Beginner (no Elo estimate)', variable=self.beginner,
+                        command=lambda: self.full_strength.set(False)).pack(side='left')
+        for label, variable in (('Skill 0–19', self.skill_level), ('Depth 1–20', self.beginner_depth),
+                                ('Analysis threads', self.analysis_threads), ('Hash MB', self.analysis_hash_mb)):
+            ttk.Label(beginner_row, text=label).pack(side='left', padx=(6, 2))
+            ttk.Entry(beginner_row, textvariable=variable, width=4).pack(side='left')
         ttk.Checkbutton(settings, text='Advice only — show best inputs; I make the moves',
                         variable=self.advice_only, command=self.change_play_mode).grid(
                             row=3, column=0, columnspan=6, sticky='w', padx=4)
@@ -185,7 +199,10 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
 
     def settings(self):
         try:
-            return Settings(int(self.elo.get()), int(self.delay.get()), float(self.think.get()), self.full_strength.get())
+            return Settings(int(self.elo.get()), int(self.delay.get()), float(self.think.get()), self.full_strength.get(),
+                            analysis_threads=int(self.analysis_threads.get()), analysis_hash_mb=int(self.analysis_hash_mb.get()),
+                            beginner=self.beginner.get(), skill_level=int(self.skill_level.get()),
+                            beginner_depth=int(self.beginner_depth.get()))
         except (TypeError, ValueError) as exc:
             raise ValueError(f'Invalid settings: {exc}') from None
 
@@ -198,6 +215,11 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
             self.delay.set(str(settings.key_delay_ms))
             self.think.set(str(settings.move_time))
             self.full_strength.set(settings.full_strength)
+            self.beginner.set(settings.beginner)
+            self.skill_level.set(str(settings.skill_level))
+            self.beginner_depth.set(str(settings.beginner_depth))
+            self.analysis_threads.set(str(settings.analysis_threads))
+            self.analysis_hash_mb.set(str(settings.analysis_hash_mb))
             self.color.set('Black' if values.get('side') == 'Black' else 'White')
             self.vision_settings = VisionSettings(**values.get('vision', {}))
             self.advice_only.set(values.get('advice_only', True) is not False)
@@ -243,6 +265,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
                                           'Reset your own game to its initial position too.'):
                     return
             self.pause('Paused')
+            engine_manager.reset()
             if self.session:
                 self.session.finish('abandoned: new game')
             self.epoch += 1
@@ -318,6 +341,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         self.stopped = True
         self.invalidate_analysis()
         self.epoch += 1
+        engine_manager.reset()
         self.thinking = False
         self.pending = None
         try:
@@ -420,7 +444,8 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
                     continue
                 self.thinking = False
                 if error:
-                    self.fail(error)
+                    if not isinstance(error, StaleEngineResult):
+                        self.fail(error)
                 elif result.move is None or result.move not in self.session.board.legal_moves:
                     self.fail(ValueError('Engine did not return a legal move.'))
                 else:
@@ -482,13 +507,14 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
 
     def fail(self, exc):
         logging.error('%s', exc)
+        engine_manager.reset()
         self.pause(f'Paused: {exc}')
 
     def configure_session_metadata(self):
         settings = self.settings()
         headers = self.session.game.headers
         headers['EngineStrength'] = 'Full-strength coaching' if self.advice_only.get() else strength_label(settings)
-        if settings.full_strength or self.advice_only.get():
+        if settings.full_strength or settings.beginner or self.advice_only.get():
             headers.pop('WhiteElo' if self.session.bot_color else 'BlackElo', None)
         if self.advice_only.get():
             headers['White' if self.session.bot_color else 'Black'] = 'Local Player'
@@ -535,6 +561,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
 
     def close(self):
         self.pause('Closing')
+        engine_manager.close()
         self.closed = True
         self.epoch += 1
         if self.hotkeys:

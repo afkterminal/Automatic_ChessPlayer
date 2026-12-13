@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import chess
 import chess.engine
 
-from .core import configure_engine, evaluation_text, open_engine
+from .core import configure_engine, evaluation_text, engine_manager, Settings, DEFAULT_ANALYSIS_THREADS
 
 
 @dataclass(frozen=True)
@@ -112,13 +112,16 @@ def review_text(before: chess.Board, move: chess.Move, best_info: dict, actual_i
     return prefix + f' Estimated loss {loss:.2f} pawns for the opponent ({quality}).'
 
 
-def analyze_position(board: chess.Board, seconds: float, user_color: chess.Color) -> PositionAnalysis:
+def analyze_position(board: chess.Board, seconds: float, user_color: chess.Color,
+                     threads: int = DEFAULT_ANALYSIS_THREADS, hash_mb: int = 128) -> PositionAnalysis:
     if not 0.05 <= seconds <= 10:
         raise ValueError('Analysis time must be between 0.05 and 10 seconds.')
-    review = 'No observed opponent move yet. Earlier game history is unavailable after a position sync.'
-    review_distance = None
-    with open_engine() as engine:
+    Settings(analysis_threads=threads, analysis_hash_mb=hash_mb)
+    def search(engine):
+        review = 'No observed opponent move yet. Earlier game history is unavailable after a position sync.'
+        review_distance = None
         configure_engine(engine, 2000, full_strength=True)
+        engine.configure({'Threads': threads, 'Hash': hash_mb})
         candidates = []
         infos = []
         if not board.is_game_over(claim_draw=True):
@@ -143,5 +146,6 @@ def analyze_position(board: chess.Board, seconds: float, user_color: chess.Color
                 review_distance = distance
                 break
             distance += 1
-    return PositionAnalysis(board.fen(), tuple(candidates), review, review_distance,
-                            winning_ideas(board, infos, user_color))
+        return PositionAnalysis(board.fen(), tuple(candidates), review, review_distance,
+                                winning_ideas(board, infos, user_color))
+    return engine_manager.run(search, channel='analysis')
