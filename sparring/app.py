@@ -40,6 +40,7 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         self.closed = False
         self.job = None
         self.first_run_notice_seen = False
+        self.typing_confirmed = False
         root.title('Chess Sparring — local game')
         root.minsize(860, 720)
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -76,12 +77,30 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
                             'This app analyzes chess positions with local Stockfish. It can use global hotkeys, '
                             'type moves into your selected game window, and read a visible board.\n\n'
                             'Screen capture is OFF by default on each launch. Nothing is uploaded; '
-                            'games and settings are saved locally.', parent=self.root)
+                            'games and settings are saved locally.\n\n'
+                            'Engine assistance in rated games against humans is cheating and violates site rules. '
+                            'Use this tool for bot games, local games and analysis.', parent=self.root)
         self.first_run_notice_seen = True
         try:
             self.save_settings()
         except (OSError, ValueError) as exc:
             self.fail(exc)
+
+    def confirm_automatic_typing(self):
+        if self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
+            return True
+        if self.typing_confirmed:
+            return True
+        if not messagebox.askyesno('Enable automatic key typing?',
+                'Allow this app to focus your selected game window and type move coordinates plus Enter?\n\n'
+                'Only use automatic typing in your own local game. Engine assistance in rated games '
+                'against humans is cheating and violates site rules. F8 pauses and F9 stops.\n\n'
+                'This permission lasts until you close the app.', parent=self.root):
+            self.advice_only.set(True)
+            self.status.set('Automatic typing declined. Advice-only mode is enabled.')
+            return False
+        self.typing_confirmed = True
+        return True
 
     def build_ui(self):
         outer = ttk.Frame(self.root, padding=16)
@@ -259,6 +278,8 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
             return
         try:
             self.settings()
+            if not self.confirm_automatic_typing():
+                return
             if self.live_bot_practice():
                 if self.target is None or self.live_reader is None:
                     raise ValueError('Select your browser window and calibrate the live board first.')
@@ -360,6 +381,9 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
         if self.vision_enabled.get() and not self.screen_verified:
             self.status.set('Waiting for two matching screen readings before the bot moves.')
             return
+        if not self.confirm_automatic_typing():
+            self.pause('Automatic typing declined. Advice-only mode is enabled.')
+            return
         if self.pending:
             self.begin_send()
             return
@@ -414,6 +438,8 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
     def begin_send(self):
         if self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
             return
+        if not self.confirm_automatic_typing():
+            return
         try:
             if self.target is None:
                 raise ValueError('Select your game window.')
@@ -427,7 +453,8 @@ class App(VisionControls, AnalysisControls, BoardReaderControls, BoardInputContr
 
     def send_next(self):
         self.job = None
-        if not self.active or not self.sending or self.advice_only.get() or self.bot_practice() or self.manual_board_profile():
+        if (not self.active or not self.sending or not self.typing_confirmed
+                or self.advice_only.get() or self.bot_practice() or self.manual_board_profile()):
             return
         result, settings = self.pending
         text = result.move.uci() + '\n'

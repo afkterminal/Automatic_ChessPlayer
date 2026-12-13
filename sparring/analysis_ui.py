@@ -121,6 +121,7 @@ class AnalysisControls:
         if self.bot_practice() or self.manual_board_profile():
             self.advice_only.set(True)
             self.vision_enabled.set(False)
+        self.confirm_automatic_typing()
         self.pause('Paused: play mode changed. Press F8 to resume.')
         self.epoch += 1
         self.thinking = False

@@ -1,5 +1,8 @@
 # Chess Sparring for Windows
 
+Engine assistance in rated games against humans is cheating and violates site
+rules. This tool is for bot games, local games and analysis.
+
 A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
