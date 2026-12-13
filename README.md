@@ -24,6 +24,12 @@ Compare the hash with `starter.exe.sha256` (letter case does not matter).
 `BUILD_INFO.txt` records the source commit, build date and tool versions for the
 committed executable. A checksum detects changed downloads; it does not establish
 publisher identity.
+CI verifies the committed checksum and smoke-tests both the committed and freshly
+built executables separately. Its job summary includes the new build's SHA-256,
+and the downloadable artifact includes checksum, build information and provenance.
+Use Actions → Build Windows executable → Run workflow → `refresh_exe=true` to
+open a refresh PR. GitHub's repository setting must allow Actions to create PRs;
+the workflow dispatches validation on that PR branch without pushing to main.
 
 ## Rebuild the executable
 

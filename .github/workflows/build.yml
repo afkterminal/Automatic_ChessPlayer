@@ -2,15 +2,48 @@ name: Build Windows executable
 
 on:
   push:
-    branches: [main]
+  pull_request:
   workflow_dispatch:
+    inputs:
+      refresh_exe:
+        description: Build and open a PR updating the committed executable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  verify-committed-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify checksum and build information
+        run: python tools/verify_executable.py
+      - name: Smoke test committed executable
+        shell: powershell
+        run: |
+          Start-Process -FilePath .\starter.exe -ArgumentList '--smoke-test test-output\committed' -Wait -WindowStyle Hidden
+          $result = Get-Content test-output\committed\smoke-test.json -Raw | ConvertFrom-Json
+          if (-not $result.passed) { throw 'Committed executable smoke test failed' }
+
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,14 +55,54 @@ jobs:
       - name: Build and test
         shell: cmd
         run: build_exe.bat
-      - name: Verify packaged runtimes
+      - name: Smoke test built executable
         shell: powershell
         run: |
           Start-Process -FilePath .\dist\starter.exe -ArgumentList '--smoke-test test-output\package' -Wait -WindowStyle Hidden
           $result = Get-Content test-output\package\smoke-test.json -Raw | ConvertFrom-Json
           $result | ConvertTo-Json
           if (-not $result.passed) { throw 'Packaged runtime check failed' }
+      - name: Publish SHA-256 in job summary
+        shell: powershell
+        run: |
+          python tools/verify_executable.py dist
+          $hash = (Get-FileHash dist/starter.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "### Windows executable SHA-256" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "SHA-256: $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          subject-path: dist/starter.exe
       - uses: actions/upload-artifact@v4
         with:
           name: starter-Windows-x64
-          path: dist/starter.exe
+          retention-days: 1
+          path: |
+            dist/starter.exe
+            dist/starter.exe.sha256
+            dist/BUILD_INFO.txt
+      - name: Refresh committed download
+        if: github.event_name == 'workflow_dispatch' && inputs.refresh_exe
+        shell: powershell
+        run: |
+          Copy-Item dist/starter.exe,dist/starter.exe.sha256,dist/BUILD_INFO.txt . -Force
+          python tools/verify_executable.py
+      - uses: peter-evans/create-pull-request@v7
+        id: refresh
+        if: github.event_name == 'workflow_dispatch' && inputs.refresh_exe
+        with:
+          branch: refresh/windows-exe-${{ github.ref_name }}
+          base: ${{ github.ref_name }}
+          title: Refresh Windows single-file executable
+          commit-message: Refresh executable checksum and build information
+          body: Built and smoke-tested on Windows; checksum and build information updated together.
+          add-paths: |
+            starter.exe
+            starter.exe.sha256
+            BUILD_INFO.txt
+      - name: Run checks on refresh PR
+        if: steps.refresh.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFRESH_BRANCH: ${{ steps.refresh.outputs.pull-request-branch }}
+        run: gh workflow run build.yml --ref "$env:REFRESH_BRANCH"
