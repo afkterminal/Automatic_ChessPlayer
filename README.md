@@ -4,6 +4,27 @@ A local training partner for your own chess game. Python, Tk, python-chess and
 Stockfish are packaged into one Windows x64 executable. Stockfish 17.1 is pinned
 to the generic x64 build so AVX2 is not required.
 
+## Verify your download
+
+Download `starter.exe.sha256` alongside `starter.exe` and run in PowerShell:
+
+```powershell
+Get-FileHash starter.exe -Algorithm SHA256
+```
+
+Compare the hash with `starter.exe.sha256` (letter case does not matter).
+`BUILD_INFO.txt` records the source commit, build date and tool versions for the
+committed executable. A checksum detects changed downloads; it does not establish
+publisher identity.
+
+## Rebuild the executable
+
+The committed `starter.exe` may lag behind `main`; check its source commit in
+`BUILD_INFO.txt`. On Windows, run `build_exe.bat` with Python 3.12–3.14 installed.
+It tests the source and creates `dist/starter.exe` as one file, plus checksum and
+build information. To update the committed download, copy all three files from
+`dist` to the repo root together. Keep the root executable committed.
+
 ## Move the pieces directly on the app's board
 
 Click **Move both sides manually** above the displayed board, or choose **Manual

@@ -1,0 +1,6 @@
+Source commit: f597f0ca85385f76970a39970aea1394bed6bc86
+Build date (UTC, executable timestamp): 2026-12-13T17:30:17.062971+00:00
+Python: 3.12.10
+PyInstaller: 6.20.0
+SHA-256: 1439e55ecdbbc1da64b6f50e1f116ce4731beb58ade02bd1d4287b3a49ae821f
+Format: Windows x64 single-file executable

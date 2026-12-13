@@ -32,6 +32,8 @@ if errorlevel 1 goto fail
 "%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --distpath "%DIST_DIR%" --name starter --add-binary "engine\stockfish.exe;engine" --add-data "engine\Stockfish-COPYING.txt;engine" --add-data "engine\Stockfish-source.zip;engine" --add-data "engine\manifest.json;engine" --add-data "validation\vision-known-board.png;validation" --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." main.py
 if errorlevel 1 goto fail
 echo.
+"%PYTHON_EXE%" tools\record_build.py "%DIST_DIR%\starter.exe"
+if errorlevel 1 goto fail
 echo Built %DIST_DIR%\starter.exe - includes Python, Tk, Pillow, Stockfish, license and source.
 exit /b 0
 :fail
