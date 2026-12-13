@@ -1,4 +1,5 @@
 {
+  "report_kind": "smoke test, not a strength estimate",
   "engine": {
     "name": "Stockfish 17.1",
     "author": "the Stockfish developers (see AUTHORS file)"
