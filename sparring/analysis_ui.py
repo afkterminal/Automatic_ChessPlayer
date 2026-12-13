@@ -100,7 +100,8 @@ class AnalysisControls:
         result = self.current_analysis
         if (self.session is None or result is None or not result.candidates
                 or result.fen != self.session.board.fen()
-                or (self.live_bot_practice() and not self.screen_verified)):
+                or (self.live_bot_practice() and (not self.screen_verified
+                    or self.session.board.turn != self.session.bot_color))):
             return
         try:
             move = chess.Move.from_uci(result.candidates[0].uci)

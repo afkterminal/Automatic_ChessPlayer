@@ -12,10 +12,64 @@ import chess.engine
 from sparring.app import App
 from sparring.core import Settings
 from sparring.windows import Window
-from sparring.analysis_ui import BOT_PROFILE, LIVE_PROFILE
+from sparring.analysis_ui import BOT_PROFILE, LIVE_PROFILE, BOARD_PROFILE
+from sparring.analysis import Candidate, PositionAnalysis
+from sparring.vision import VisionError
 
 
 class ControllerTests(unittest.TestCase):
+    def test_start_live_view_leaves_manual_profile_and_opens_calibration(self):
+        for profile in (BOARD_PROFILE, BOT_PROFILE):
+            self.app.practice_profile.set(profile)
+            with patch.object(self.app, 'calibrate_live_board') as calibrate:
+                self.app.start_live_view()
+                self.assertEqual(self.app.practice_profile.get(), LIVE_PROFILE)
+                self.assertTrue(self.app.advice_only.get())
+                calibrate.assert_called_once()
+
+    def test_start_live_view_resumes_calibrated_reader(self):
+        self.app.live_reader = object()
+        self.app.live_target = (self.app.target.hwnd, self.app.target.pid)
+        self.app.start_live_view()
+        self.assertTrue(self.app.active)
+        self.assertTrue(self.app.vision_enabled.get())
+
+    def test_live_recovers_after_extended_occlusion_then_shows_reply_arrow(self):
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.active = True
+        self.app.vision_enabled.set(True)
+        with patch.object(self.app, 'request_analysis'):
+            for _ in range(15):
+                self.app.live_reading_error(VisionError('Board covered'))
+            self.assertTrue(self.app.active)
+            self.assertFalse(self.app.screen_verified)
+            self.assertFalse(self.app.session.board.move_stack)
+            after = self.app.session.board.copy()
+            after.push_uci('e2e4')
+            after.push_uci('c7c5')
+            self.app.accept_vision(after.board_fen())
+            with patch('sparring.vision.time.monotonic', return_value=self.app.vision_consensus.first_seen + 1):
+                self.app.accept_vision(after.board_fen())
+            self.assertEqual(self.app.session.board.fen(), after.fen())
+            self.assertEqual(self.app.vision_failures, 0)
+            key = (self.app.epoch, self.app.analysis_generation, after.fen(), 1, chess.WHITE)
+            self.app.analysis_requested = key
+            result = PositionAnalysis(after.fen(), (Candidate('g1f3', 'Nf3', '+0.2', ''),), '')
+            self.app.analysis_results.put((key, result, None))
+            self.app.poll_analysis()
+            self.assertTrue(self.app.canvas.find_withtag('best_move_arrow'))
+            self.app.pause('Paused')
+            self.assertFalse(self.app.canvas.find_withtag('best_move_arrow'))
+
+    def test_live_arrow_is_hidden_during_opponents_turn(self):
+        self.app.practice_profile.set(LIVE_PROFILE)
+        self.app.session.push(chess.Move.from_uci('e2e4'))
+        self.app.screen_verified = True
+        self.app.current_analysis = PositionAnalysis(self.app.session.board.fen(),
+            (Candidate('c7c5', 'c5', '+0.2', ''),), '')
+        self.app.render()
+        self.assertFalse(self.app.canvas.find_withtag('best_move_arrow'))
+
     def test_live_change_hides_old_suggestion_until_confirmed(self):
         from unittest.mock import Mock
         self.app.practice_profile.set(LIVE_PROFILE)

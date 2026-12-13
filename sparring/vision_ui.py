@@ -20,6 +20,7 @@ class VisionControls:
         self.vision_results = queue.Queue()
         self.vision_busy = False
         self.vision_due = 0.0
+
         self.vision_generation = 0
         self.screen_verified = False
         self.vision_failures = 0
@@ -31,11 +32,39 @@ class VisionControls:
     def build_vision_ui(self, outer):
         line = ttk.Frame(outer)
         line.pack(fill='x', pady=(8, 0))
+        ttk.Button(line, text='Start live view', command=self.start_live_view).pack(side='left', padx=(0, 8))
         ttk.Checkbutton(line, text='Watch board automatically',
                         variable=self.vision_enabled, command=self.change_vision).pack(side='left')
         ttk.Button(line, text='Reader settings / calibrate live board', command=self.configure_vision).pack(side='left', padx=8)
         ttk.Button(line, text='Sync current game', command=self.sync_current_game).pack(side='left')
         ttk.Label(outer, textvariable=self.vision_status, wraplength=800).pack(anchor='w', pady=(4, 0))
+
+    def start_live_view(self):
+        """Enter the screen-following profile without requiring hidden mode switches."""
+        from .analysis_ui import LIVE_PROFILE
+        if not self.live_bot_practice():
+            self.practice_profile.set(LIVE_PROFILE)
+            self.change_profile()
+        if self.target is None:
+            self.status.set('Select Your game window, then click Start live view again.')
+            return
+        if self.live_reader is None or self.live_target != (self.target.hwnd, self.target.pid):
+            self.calibrate_live_board()
+            return
+        if not self.active:
+            self.toggle()
+
+    def live_reading_error(self, error):
+        """Keep watching through animations/occlusion; never advance an uncertain board."""
+        self.mark_live_unconfirmed('Live board unclear — waiting for a confirmed position.')
+        self.screen_verified = False
+        self.vision_consensus.reset()
+        self.vision_failures += 1
+        self.vision_status.set(f'Waiting for a clear board: {str(error)[:220]}')
+        if self.live_bot_practice():
+            self.status.set('Live view waiting — clear overlays or recalibrate if the board moved. Watching continues.')
+        elif self.vision_failures >= 3:
+            self.fail(error)
 
     def invalidate_vision(self):
         self.vision_generation += 1
@@ -43,6 +72,8 @@ class VisionControls:
         self.vision_failures = 0
         self.vision_consensus.reset()
         self.vision_due = 0.0
+        if self.live_bot_practice():
+            self.draw_best_move_arrow()
 
     def mark_live_unconfirmed(self, message):
         if not self.live_bot_practice():
@@ -57,7 +88,7 @@ class VisionControls:
     def change_vision(self):
         if self.manual_bot_practice():
             self.vision_enabled.set(False)
-            self.vision_status.set('Bot practice uses manual FEN/move entry; screen capture is disabled.')
+            self.vision_status.set('Manual entry profile selected. Click Start live view to detect moves automatically.')
             return
         if self.live_bot_practice() and self.vision_enabled.get() and self.live_reader is None:
             self.vision_enabled.set(False)
@@ -198,12 +229,7 @@ class VisionControls:
                 if token != current or not self.active or not self.vision_enabled.get():
                     continue
                 if error:
-                    self.mark_live_unconfirmed('Live board unclear — waiting for a confirmed position.')
-                    self.vision_consensus.reset()
-                    self.vision_failures += 1
-                    self.vision_status.set(str(error)[:240])
-                    if self.vision_failures >= (10 if self.live_bot_practice() else 3):
-                        self.fail(ValueError(f'Screen reading could not confirm the board: {error}'))
+                    self.live_reading_error(error)
                 else:
                     self.accept_vision(placement)
         except queue.Empty:
@@ -260,18 +286,17 @@ class VisionControls:
                 self.vision_consensus.reset()
                 self.render()
                 coordinates = ', '.join(move.uci() for move in moves)
-                self.status.set(f'Move(s) seen: {coordinates}.')
+                turn = 'Your turn — finding your best reply.' if self.session.board.turn == self.session.bot_color else 'Opponent to move — watching automatically.'
+                self.status.set(f'Move(s) seen: {coordinates}. {turn}')
                 self.vision_status.set(f'Confirmed {coordinates}; updating full-strength analysis.')
             else:
                 self.vision_status.set('Screen matches tracked position. Watching for the opponent move.')
+                if self.live_bot_practice():
+                    self.status.set('Your turn — follow the red arrow on this board.'
+                                    if self.session.board.turn == self.session.bot_color else
+                                    'Opponent to move — their move will appear here automatically.')
             self.maybe_play()
         except VisionError as exc:
-            self.mark_live_unconfirmed('Live board unclear — waiting for a confirmed position.')
-            self.vision_consensus.reset()
-            self.screen_verified = False
-            self.vision_failures += 1
-            self.vision_status.set(str(exc))
-            if self.vision_failures >= (10 if self.live_bot_practice() else 3):
-                self.fail(exc)
+            self.live_reading_error(exc)
         except OSError as exc:
             self.fail(exc)

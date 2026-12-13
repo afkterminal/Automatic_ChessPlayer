@@ -97,10 +97,11 @@ class BoardReaderControls:
                         self.live_target = (target.hwnd, target.pid)
                         self.use_position(chess.Board())
                         self.vision_enabled.set(True)
-                        self.vision_status.set('2D reader calibrated. Press F8 for automatic board watching.')
-                        self.status.set('Ready: keep the board visible, press F8, and play the moves yourself.')
                         preview.destroy()
                         dialog.destroy()
+                        self.toggle()
+                        if self.active:
+                            self.vision_status.set('Live view started. Opponent moves update automatically; red arrows suggest your replies.')
                     except (ValueError, OSError) as exc:
                         messagebox.showerror('Calibration failed', str(exc), parent=preview)
                 canvas.bind('<ButtonPress-1>', start)
