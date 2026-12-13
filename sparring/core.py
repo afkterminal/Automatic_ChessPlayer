@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import uuid
+import atexit
+import threading
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,12 +15,18 @@ import chess
 import chess.engine
 import chess.pgn
 
+DEFAULT_ANALYSIS_THREADS = min(4, max(1, (os.cpu_count() or 1) - 1))
+
 
 def resource_root() -> Path:
     return Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
 
 
 def engine_path() -> Path:
+    if os.environ.get('STOCKFISH_PATH'):
+        return Path(os.environ['STOCKFISH_PATH'])
+    if os.name != 'nt':
+        return Path(shutil.which('stockfish') or '/usr/games/stockfish')
     return resource_root() / 'engine' / 'stockfish.exe'
 
 
@@ -30,12 +40,26 @@ class Settings:
     key_delay_ms: int = 80
     move_time: float = 1.0
     full_strength: bool = False
+    analysis_threads: int = DEFAULT_ANALYSIS_THREADS
+    analysis_hash_mb: int = 128
+    beginner: bool = False
+    skill_level: int = 0
+    beginner_depth: int = 4
 
     def __post_init__(self):
         if not isinstance(self.full_strength, bool):
             raise ValueError('Full-strength mode must be true or false.')
-        if not 1320 <= self.elo <= 3190:
+        if not isinstance(self.beginner, bool) or (self.beginner and self.full_strength):
+            raise ValueError('Beginner and full-strength modes are mutually exclusive.')
+        if type(self.elo) is not int or not (0 if self.beginner else 1320) <= self.elo <= 3190:
             raise ValueError('Elo must be between 1320 and 3190.')
+        for value, low, high, label in (
+                (self.analysis_threads, 1, 64, 'Analysis threads'),
+                (self.analysis_hash_mb, 16, 4096, 'Analysis Hash MB'),
+                (self.skill_level, 0, 19, 'Beginner skill'),
+                (self.beginner_depth, 1, 20, 'Beginner depth')):
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f'{label} must be between {low} and {high}.')
         if not 10 <= self.key_delay_ms <= 2000:
             raise ValueError('Key delay must be between 10 and 2000 ms.')
         if not 0.05 <= self.move_time <= 10:
@@ -55,6 +79,8 @@ def configure_engine(engine: chess.engine.SimpleEngine, elo: int, full_strength:
 
 
 def strength_label(settings: Settings) -> str:
+    if settings.beginner:
+        return f'Beginner (Skill {settings.skill_level}, depth {settings.beginner_depth}; no Elo estimate)'
     return 'Full strength' if settings.full_strength else f'Elo {settings.elo}'
 
 
@@ -68,13 +94,103 @@ def open_engine(path: Path | None = None) -> chess.engine.SimpleEngine:
         **({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}))
 
 
+class StaleEngineResult(RuntimeError):
+    """A newer request or a reset superseded this search."""
+
+
+class EngineManager:
+    """Serialize work on one UCI engine; invalidate results by request counter.
+
+    Channels keep an analysis request from invalidating a sparring request. A
+    reset invalidates all channels and closes the process, even during a search.
+    """
+    def __init__(self, factory=None):
+        self._factory = factory or open_engine
+        self._state = threading.Lock()
+        self._search = threading.Lock()
+        self._engine = None
+        self._generation = 0
+        self._counter = 0
+        self._latest = {}
+
+    @staticmethod
+    def _shutdown(engine):
+        if engine is not None:
+            try:
+                engine.quit()
+            except Exception:
+                pass
+            finally:
+                engine.close()
+
+    def reset(self):
+        with self._state:
+            self._generation += 1
+            self._latest.clear()
+            engine, self._engine = self._engine, None
+        self._shutdown(engine)
+
+    close = reset
+
+    def _open(self):
+        # python-chess inherits its UCI event thread's daemon flag from the
+        # creating thread. A daemon creator lets atexit close the engine before
+        # Python waits on non-daemon threads in command-line callers.
+        ready = Future()
+        def create():
+            try:
+                ready.set_result(self._factory())
+            except BaseException as exc:
+                ready.set_exception(exc)
+        threading.Thread(target=create, daemon=True, name='Stockfish startup').start()
+        return ready.result()
+
+    def run(self, operation, channel='sparring'):
+        with self._state:
+            self._counter += 1
+            request = (self._generation, self._counter)
+            self._latest[channel] = request
+        with self._search:
+            with self._state:
+                if self._latest.get(channel) != request:
+                    raise StaleEngineResult('Search superseded before starting.')
+                if self._engine is None:
+                    self._engine = self._open()
+                engine = self._engine
+            try:
+                result = operation(engine)
+            except Exception as exc:
+                with self._state:
+                    stale = self._latest.get(channel) != request
+                    owned = self._engine is engine
+                    if owned:
+                        self._engine = None
+                if owned:
+                    self._shutdown(engine)
+                if stale:
+                    raise StaleEngineResult('Search canceled by reset or a newer request.') from exc
+                raise
+            with self._state:
+                if self._latest.get(channel) != request:
+                    raise StaleEngineResult('Discarded superseded search result.')
+            return result
+
+
+engine_manager = EngineManager()
+atexit.register(engine_manager.close)
+
+
 def choose_move(board: chess.Board, settings: Settings) -> chess.engine.PlayResult:
-    # Each request owns its process. Stale results can be discarded without sharing
-    # an engine across a reset, and exceptions always close the child process.
-    with open_engine() as engine:
-        configure_engine(engine, settings.elo, settings.full_strength)
-        return engine.play(board, chess.engine.Limit(time=settings.move_time),
-                           info=chess.engine.INFO_SCORE | chess.engine.INFO_BASIC)
+    def search(engine):
+        if settings.beginner:
+            engine.configure({'Threads': 1, 'Hash': 32, 'UCI_LimitStrength': False,
+                              'Skill Level': settings.skill_level})
+        else:
+            configure_engine(engine, settings.elo, settings.full_strength)
+        limit = chess.engine.Limit(time=settings.move_time,
+                                   depth=settings.beginner_depth if settings.beginner else None)
+        return engine.play(board, limit, info=chess.engine.INFO_SCORE | chess.engine.INFO_BASIC)
+    return engine_manager.run(search)
 
 
 def evaluation_text(score: chess.engine.PovScore | None) -> str:

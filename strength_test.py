@@ -1,4 +1,4 @@
-"""Twenty-game paired match against a separate Stockfish limited to Elo 2000."""
+"""Paired comparison against Stockfish limited to Elo 2000 (40 games by default)."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,7 @@ import chess
 import chess.engine
 import chess.pgn
 
-from sparring.core import configure_engine, engine_path, open_engine
+from sparring.core import configure_engine, engine_path, open_engine, Settings
 
 # Ten legal opening lines, each played twice with reversed bot colors.
 OPENINGS = [
@@ -48,12 +48,12 @@ def run(args):
         configure_engine(bot, args.elo)
         configure_engine(opponent, 2000)
         engine_id = dict(bot.id)
-        for number in range(20):
+        for number in range(args.games):
             bot_color = chess.WHITE if number % 2 == 0 else chess.BLACK
             board = chess.Board()
             game = chess.pgn.Game()
             game.headers.update({
-                'Event': '20-game local strength check', 'Site': 'Local Stockfish',
+                'Event': f'{args.games}-game local strength check', 'Site': 'Local Stockfish',
                 'Date': datetime.now().strftime('%Y.%m.%d'), 'Round': str(number + 1),
                 'White': 'Sparring Bot' if bot_color else 'Reference Stockfish',
                 'Black': 'Reference Stockfish' if bot_color else 'Sparring Bot',
@@ -64,7 +64,7 @@ def run(args):
             if args.move_time is not None:
                 game.headers['MoveTimeSeconds'] = str(args.move_time)
             node = game
-            for text in OPENINGS[number // 2].split():
+            for text in OPENINGS[(number // 2) % len(OPENINGS)].split():
                 move = board.parse_uci(text)
                 board.push(move)
                 node = node.add_variation(move)
@@ -115,7 +115,7 @@ def run(args):
             results.append({'game': number + 1, 'bot_color': 'white' if bot_color else 'black',
                             'result': result, 'bot_points': points, 'plies': board.ply(),
                             'termination': termination})
-            print(f'Game {number + 1:02}/20: bot {"White" if bot_color else "Black"} '
+            print(f'Game {number + 1:02}/{args.games}: bot {"White" if bot_color else "Black"} '
                   f'{result}, {board.ply()} plies, {termination}', flush=True)
     completed = [r for r in results if r['bot_points'] is not None]
     score = sum(r['bot_points'] for r in completed) / len(completed) if completed else 0
@@ -123,22 +123,27 @@ def run(args):
     # opening selection still limit inference to this particular test setup.
     radius = math.sqrt(math.log(40) / (2 * len(completed))) if completed else 1
     low, high = max(0, score - radius), min(1, score + radius)
+    smoke = (args.games < 40 or len(completed) != args.games
+             or (args.move_time is not None and args.move_time < Settings().move_time)
+             or (args.move_time is None and (args.clock < 120 or args.increment < 1)))
     report = {
+        'report_kind': 'smoke test, not a strength estimate' if smoke else 'comparative strength test, not absolute Elo certification',
         'engine': engine_id, 'engine_sha256': hashlib.sha256(args.engine.read_bytes()).hexdigest(),
         'bot_options': {'UCI_LimitStrength': True, 'UCI_Elo': args.elo, 'Threads': 1, 'Hash': 32},
         'opponent_options': {'UCI_LimitStrength': True, 'UCI_Elo': 2000, 'Threads': 1, 'Hash': 32},
         'time_control': f'{args.clock}+{args.increment}' if args.move_time is None else None,
-        'fixed_move_seconds': args.move_time, 'games_requested': 20, 'games_completed': len(completed),
+        'fixed_move_seconds': args.move_time, 'games_requested': args.games, 'games_completed': len(completed),
         'wins': sum(r['bot_points'] == 1 for r in completed),
         'draws': sum(r['bot_points'] == 0.5 for r in completed),
         'losses': sum(r['bot_points'] == 0 for r in completed),
-        'bot_score_fraction': score, 'relative_elo_estimate': elo_delta(score),
+        'bot_score_fraction': score if completed else None,
+        'relative_elo_estimate': None if smoke else elo_delta(score),
         'conservative_95pct_score_interval': [round(low, 4), round(high, 4)],
-        'relative_elo_interval': [elo_delta(low), elo_delta(high)],
+        'relative_elo_interval': None if smoke else [elo_delta(low), elo_delta(high)],
         'consistent_with_equal_strength': low <= 0.5 <= high,
-        'functional_pass': len(completed) == 20,
+        'functional_pass': len(completed) == args.games,
         'elapsed_seconds': round(time.monotonic() - start, 2),
-        'caveat': '20 games cannot certify an absolute Elo. Fixed move time differs from '
+        'caveat': 'This match cannot certify an absolute Elo. Fixed move time differs from '
                   'Stockfish calibration at 120s+1s. Results apply to this version, hardware, '
                   'opening set and time control. Interrupted/ply-cap games are never counted as draws.',
         'games': results,
@@ -150,19 +155,31 @@ def run(args):
     return 0 if report['functional_pass'] else 1
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', type=Path, default=engine_path())
     parser.add_argument('--elo', type=int, default=2000, choices=range(1320, 3191), metavar='1320..3190')
     parser.add_argument('--clock', type=float, default=120)
     parser.add_argument('--increment', type=float, default=1)
-    parser.add_argument('--move-time', type=float, help='Fast smoke match; overrides clock control.')
+    parser.add_argument('--games', type=int, default=40, help='Even number of paired games (default: 40).')
+    controls = parser.add_mutually_exclusive_group()
+    controls.add_argument('--move-time', type=float, default=Settings().move_time,
+                          help='Seconds per move (default: 1, matching the app). Faster runs are smoke tests.')
+    controls.add_argument('--clock-control', action='store_true', help='Use --clock/--increment instead of fixed move time.')
     parser.add_argument('--max-plies', type=int, default=600)
     parser.add_argument('--output', type=Path, default=Path('test-output/strength'))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.clock_control:
+        args.move_time = None
+    if args.games < 2 or args.games % 2:
+        parser.error('Use an even number of games, at least 2, for paired colors.')
     if args.clock <= 0 or args.increment < 0 or args.max_plies <= 0 or (args.move_time is not None and args.move_time <= 0):
         parser.error('Time and ply limits must be positive; increment must be nonnegative.')
-    return run(args)
+    return args
+
+
+def main():
+    return run(parse_args())
 
 
 if __name__ == '__main__':

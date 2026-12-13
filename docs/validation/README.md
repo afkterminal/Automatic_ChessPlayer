@@ -1,5 +1,14 @@
 # Validation evidence
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
+**Smoke test, not a strength estimate:** the archived 20-game/50 ms run below
+does not meet the new default of 40 games at 1 second per move. Its historical
+relative Elo values must not be interpreted as a current strength claim.
+Run `python strength_test.py` for the default comparison; use
+`--games 2 --move-time 0.05` only for a quick smoke run. Incomplete games remain
+unfinished in PGN and are excluded from completed-game scores.
+
 The original quick 20-game match used Stockfish 17.1 limited to Elo 2000 on both
 sides, 50 ms per move, ten paired openings. Result: 7 wins, 6 draws, 7 losses.
 The JSON report records options, engine hash, every result, and uncertainty.

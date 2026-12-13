@@ -9,7 +9,7 @@ import chess
 
 from .analysis import analyze_position, validated_fen
 from .capture import capture_game
-from .core import GameSession, strength_label
+from .core import GameSession, strength_label, engine_manager, StaleEngineResult
 from .vision import read_position
 from . import windows
 
@@ -121,6 +121,7 @@ class AnalysisControls:
         if self.bot_practice() or self.manual_board_profile():
             self.advice_only.set(True)
             self.vision_enabled.set(False)
+        self.confirm_automatic_typing()
         self.pause('Paused: play mode changed. Press F8 to resume.')
         self.epoch += 1
         self.thinking = False
@@ -155,17 +156,20 @@ class AnalysisControls:
         if self.vision_enabled.get() and not self.manual_bot_practice() and not self.screen_verified and not force:
             return
         try:
-            seconds = self.settings().move_time
+            settings = self.settings()
+            seconds = settings.move_time
         except ValueError as exc:
             self.fail(exc)
             return
         board = self.session.board.copy()
-        key = (self.epoch, self.analysis_generation, board.fen(), seconds, self.session.bot_color)
+        key = (self.epoch, self.analysis_generation, board.fen(), seconds, self.session.bot_color,
+               settings.analysis_threads, settings.analysis_hash_mb)
         if key == self.analysis_requested and not force:
             return
         if force:
             self.analysis_generation += 1
-            key = (self.epoch, self.analysis_generation, board.fen(), seconds, self.session.bot_color)
+            key = (self.epoch, self.analysis_generation, board.fen(), seconds, self.session.bot_color,
+                   settings.analysis_threads, settings.analysis_hash_mb)
         self.analysis_requested = key
         self.analysis_busy = True
         self.advice_text.set('Analyzing with full-strength Stockfish…')
@@ -173,7 +177,8 @@ class AnalysisControls:
 
         def worker():
             try:
-                self.analysis_results.put((key, analyze_position(board, seconds, color), None))
+                self.analysis_results.put((key, analyze_position(board, seconds, color,
+                    threads=settings.analysis_threads, hash_mb=settings.analysis_hash_mb), None))
             except Exception as exc:
                 self.analysis_results.put((key, None, exc))
         threading.Thread(target=worker, daemon=True).start()
@@ -190,6 +195,9 @@ class AnalysisControls:
                     self.analysis_requested = None
                     continue
                 if error:
+                    if isinstance(error, StaleEngineResult):
+                        self.analysis_requested = None
+                        continue
                     self.advice_text.set(f'Analysis failed: {error}')
                     continue
                 self.current_analysis = result
@@ -233,6 +241,7 @@ class AnalysisControls:
             raise ValueError('Cannot synchronize an illegal position.')
         settings = self.settings()
         self.pause('Paused: current position synchronized. Press F8 to watch.')
+        engine_manager.reset()
         self.session.finish('abandoned: position resynchronized')
         self.epoch += 1
         self.thinking = False

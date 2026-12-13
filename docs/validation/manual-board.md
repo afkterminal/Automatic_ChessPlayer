@@ -1,5 +1,7 @@
 # Direct board manipulation
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
 Manual-board mode supports click-to-move and dragging pieces for both sides in
 legal turn order. It pauses screen watching and automatic play, routes recorded
 moves through the same python-chess/PGN validation as text input, and refreshes

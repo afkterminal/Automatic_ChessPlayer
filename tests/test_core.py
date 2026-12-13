@@ -2,15 +2,40 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+import threading
+import time
+import subprocess
+import sys
+from unittest.mock import Mock, patch
 
 import chess
 import chess.engine
 import chess.pgn
 
-from sparring.core import GameSession, Settings, choose_move, engine_path, evaluation_text
+from sparring.core import (GameSession, Settings, choose_move, engine_path, evaluation_text,
+                           EngineManager, StaleEngineResult, strength_label, engine_manager)
 
 
 class RulesAndLogging(unittest.TestCase):
+    def test_beginner_validation_and_search_limits(self):
+        for skill in (0, 19):
+            settings = Settings(elo=800, beginner=True, skill_level=skill, beginner_depth=3)
+            self.assertIn('no Elo estimate', strength_label(settings))
+            engine = Mock()
+            manager = EngineManager(lambda: engine)
+            self.addCleanup(manager.close)
+            with patch('sparring.core.engine_manager', manager):
+                choose_move(chess.Board(), settings)
+            options = engine.configure.call_args.args[0]
+            self.assertEqual(options['Threads'], 1)
+            self.assertEqual(options['Skill Level'], skill)
+            self.assertFalse(options['UCI_LimitStrength'])
+            self.assertEqual(engine.play.call_args.args[1].depth, 3)
+        for kwargs in ({'skill_level': 20}, {'skill_level': -1}, {'beginner_depth': 0},
+                       {'analysis_threads': 0}, {'analysis_hash_mb': 0}, {'full_strength': True}):
+            with self.assertRaises(ValueError):
+                Settings(beginner=True, **kwargs)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -99,6 +124,99 @@ class RulesAndLogging(unittest.TestCase):
             result = choose_move(board, Settings(elo=elo, move_time=0.05))
             self.assertIn(result.move, board.legal_moves)
             self.assertIn('score', result.info)
+
+    @unittest.skipUnless(engine_path().is_file(), 'Stockfish not downloaded')
+    def test_command_line_caller_exits_with_managed_engine(self):
+        result = subprocess.run([sys.executable, '-c',
+            'import chess; from sparring.core import choose_move,Settings; '
+            'print(choose_move(chess.Board(),Settings(move_time=0.05)).move)'],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(chess.Move.from_uci(result.stdout.strip()), chess.Board().legal_moves)
+
+
+class EngineManagerTests(unittest.TestCase):
+    def test_reuses_engine_and_reset_closes_it(self):
+        engines = [Mock(), Mock()]
+        factory = Mock(side_effect=engines)
+        manager = EngineManager(factory)
+        self.addCleanup(manager.close)
+        self.assertEqual(manager.run(lambda engine: 1), 1)
+        manager.run(lambda engine: 2, channel='analysis')
+        factory.assert_called_once()
+        manager.reset()
+        engines[0].quit.assert_called_once()
+        engines[0].close.assert_called_once()
+        manager.run(lambda engine: 3)
+        self.assertEqual(factory.call_count, 2)
+
+    def test_error_closes_engine_even_if_quit_fails(self):
+        engine = Mock()
+        engine.quit.side_effect = RuntimeError('quit failed')
+        manager = EngineManager(lambda: engine)
+        def broken(_):
+            raise ValueError('search failed')
+        with self.assertRaisesRegex(ValueError, 'search failed'):
+            manager.run(broken)
+        engine.close.assert_called_once()
+        manager.close()
+        engine.close.assert_called_once()
+
+    def test_newer_request_discards_running_result(self):
+        entered, release = threading.Event(), threading.Event()
+        manager = EngineManager(Mock)
+        self.addCleanup(manager.close)
+        values, errors = [], []
+        def old_search(_):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError('test release missing')
+            return 'old'
+        def run(operation):
+            try:
+                values.append(manager.run(operation))
+            except Exception as exc:
+                errors.append(exc)
+        first = threading.Thread(target=run, args=(old_search,))
+        second = threading.Thread(target=run, args=(lambda _: 'new',))
+        first.start()
+        self.assertTrue(entered.wait(3))
+        second.start()
+        deadline = time.monotonic() + 3
+        while manager._counter < 2 and time.monotonic() < deadline:
+            release.wait(0.001)
+        self.assertEqual(manager._counter, 2)
+        release.set()
+        first.join(3)
+        second.join(3)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(values, ['new'])
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], StaleEngineResult)
+
+    def test_reset_during_search_discards_result_and_closes(self):
+        entered, release = threading.Event(), threading.Event()
+        engine = Mock()
+        engine.quit.side_effect = release.set
+        manager = EngineManager(lambda: engine)
+        errors = []
+        def operation(_):
+            entered.set()
+            release.wait(3)
+            return 'stale'
+        def worker():
+            try:
+                manager.run(operation)
+            except Exception as exc:
+                errors.append(exc)
+        thread = threading.Thread(target=worker)
+        thread.start()
+        self.assertTrue(entered.wait(3))
+        manager.reset()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(errors[0], StaleEngineResult)
+        engine.close.assert_called_once()
 
 
 if __name__ == '__main__':

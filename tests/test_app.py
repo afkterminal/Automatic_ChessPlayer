@@ -1,6 +1,9 @@
 """Controller regressions. Requires an interactive Windows desktop and Tcl/Tk."""
 from pathlib import Path
 import queue
+import os
+import json
+import gc
 import tempfile
 import tkinter as tk
 from unittest.mock import patch
@@ -17,7 +20,55 @@ from sparring.analysis import Candidate, PositionAnalysis
 from sparring.vision import VisionError
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows desktop controller')
 class ControllerTests(unittest.TestCase):
+    def test_automatic_typing_decline_prevents_search_and_input(self):
+        self.app.active = True
+        with (patch('sparring.app.messagebox.askyesno', return_value=False) as confirm,
+              patch('sparring.app.choose_move') as choose,
+              patch('sparring.app.windows.press') as press):
+            self.app.maybe_play()
+            self.assertTrue(self.app.advice_only.get())
+            self.assertFalse(self.app.active)
+            confirm.assert_called_once()
+            choose.assert_not_called()
+            press.assert_not_called()
+
+    def test_automatic_typing_confirmation_once_per_session_and_not_saved(self):
+        with patch('sparring.app.messagebox.askyesno', return_value=True) as confirm:
+            self.app.change_play_mode()
+            self.assertTrue(self.app.typing_confirmed)
+            self.app.advice_only.set(True)
+            self.app.change_play_mode()
+            self.app.advice_only.set(False)
+            self.app.change_play_mode()
+            confirm.assert_called_once()
+        self.assertNotIn('typing_confirmed', json.loads((self.app.home / 'settings.json').read_text()))
+
+    def close_app(self):
+        self.app.close()
+        self.app = None
+        self.root = None
+        # Release Tk cycles on their owning thread, before later engine workers
+        # can trigger cyclic collection on another thread.
+        gc.collect()
+
+    def test_first_run_notice_is_once_and_persisted_with_capture_off(self):
+        self.assertTrue(self.app.first_run_notice_seen)
+        saved = json.loads((self.app.home / 'settings.json').read_text())
+        self.assertTrue(saved['first_run_notice_seen'])
+        self.assertFalse(self.app.vision_enabled.get())
+        with patch('sparring.app.messagebox.showinfo') as notice:
+            self.app.show_first_run_notice()
+            notice.assert_not_called()
+            self.app.first_run_notice_seen = False
+            self.app.show_first_run_notice()
+            notice.assert_called_once()
+            self.assertIn('Nothing is uploaded', notice.call_args.args[1])
+        self.app.first_run_notice_seen = False
+        self.app.load_settings()
+        self.assertTrue(self.app.first_run_notice_seen)
+
     def test_start_live_view_leaves_manual_profile_and_opens_calibration(self):
         for profile in (BOARD_PROFILE, BOT_PROFILE):
             self.app.practice_profile.set(profile)
@@ -173,6 +224,7 @@ class ControllerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.patches = [patch('sparring.app.data_root', return_value=Path(self.temp.name)),
+                        patch('sparring.app.messagebox.showinfo'),
                         patch('sparring.app.windows.Hotkeys'),
                         patch('sparring.app.windows.list_windows', return_value=[])]
         for item in self.patches:
@@ -185,13 +237,14 @@ class ControllerTests(unittest.TestCase):
         self.root.withdraw()
         self.app = App(self.root)
         self.app.advice_only.set(False)
-        self.addCleanup(self.app.close)
+        self.addCleanup(self.close_app)
         self.app.target = Window(123, 456, 'Test game')
 
     def pending_move(self):
         move = chess.Move.from_uci('e2e4')
         self.app.pending = (chess.engine.PlayResult(move, None), Settings())
         self.app.active = True
+        self.app.typing_confirmed = True  # Existing injection fixtures explicitly authorize typing.
         return move
 
     def test_commit_only_after_enter_and_not_before(self):

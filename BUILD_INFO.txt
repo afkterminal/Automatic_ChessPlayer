@@ -1,0 +1,8 @@
+Source commit: d118b5a8a4e5bbd41213e31973b490368acb43cb
+Build date (UTC, executable timestamp): 2026-12-13T23:39:23.114208+00:00
+Source worktree: modified runtime source
+Source diff SHA-256: 27bfec2ceb5bc14d735027b26fcf0c11d1388224689bc3646387c26c4663a1f4
+Python: 3.12.10
+PyInstaller: 6.20.0
+SHA-256: 02f6aec6afa966d127b1463face5c75244d99989f3b95772a352bdc9507ee431
+Format: Windows x64 single-file executable

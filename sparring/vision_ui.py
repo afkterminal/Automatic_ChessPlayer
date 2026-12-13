@@ -96,7 +96,7 @@ class VisionControls:
             return
         self.pause('Paused: screen-reading mode changed. Press F8 after checking both boards.')
         self.vision_status.set('2D board watching enabled. Press F8 to start.' if self.live_bot_practice() and self.vision_enabled.get()
-                               else 'Ollama screen reading enabled. Keep the full board visible in your game.'
+                               else 'Experimental Ollama reading enabled. Verify every position; recognition may fail.'
                                if self.vision_enabled.get() else 'Screen reading off — enter observed moves manually.')
         try:
             self.save_settings()
@@ -112,7 +112,7 @@ class VisionControls:
             return
         self.pause('Paused: configuring local screen reading.')
         dialog = tk.Toplevel(self.root)
-        dialog.title('Local Ollama vision settings')
+        dialog.title('Experimental local Ollama vision settings')
         dialog.transient(self.root)
         body = ttk.Frame(dialog, padding=16)
         body.pack(fill='both', expand=True)
@@ -131,7 +131,8 @@ class VisionControls:
         ttk.Combobox(body, textvariable=orientation, values=ORIENTATIONS, state='readonly', width=35).grid(row=3, column=1)
         ttk.Label(body, text='Relative board crop').grid(row=4, column=0, sticky='w', pady=8)
         ttk.Label(body, textvariable=crop_text).grid(row=4, column=1, sticky='w')
-        ttk.Label(body, text='Install Ollama, then run: ollama pull gemma3:4b\n'
+        ttk.Label(body, text='EXPERIMENTAL: gemma3:4b failed our recognition checks. Verify every position.\n'
+                  'Install Ollama, then run: ollama pull gemma3:4b\n'
                   'A vision model is required; text-only models cannot read images.\n'
                   'Auto needs visible coordinate labels. A fixed camera hint must match the game.\n'
                   'Two matching readings plus a legal transition are required. This cannot guarantee\n'
@@ -212,7 +213,7 @@ class VisionControls:
                                                       float(interval.get()), orientation.get(), tuple(crop))
                 self.invalidate_vision()
                 self.save_settings()
-                self.vision_status.set(f'Vision configured: {self.vision_settings.model}. Press F8 to resume.')
+                self.vision_status.set(f'Experimental Ollama configured: {self.vision_settings.model}. Press F8 to resume.')
                 dialog.destroy()
             except (ValueError, OSError) as exc:
                 messagebox.showerror('Invalid settings', str(exc), parent=dialog)
@@ -244,7 +245,7 @@ class VisionControls:
         target, settings = self.target, self.vision_settings
         live = self.live_bot_practice()
         reader, crop, calibrated_target = self.live_reader, self.live_crop, self.live_target
-        self.vision_status.set('Watching calibrated 2D board…' if live else f'Reading game window with {settings.model}…')
+        self.vision_status.set('Watching calibrated 2D board…' if live else f'Experimental Ollama: reading with {settings.model}…')
 
         def worker():
             try:
