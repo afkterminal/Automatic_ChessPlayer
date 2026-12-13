@@ -1,5 +1,7 @@
 # Live coaching validation
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
 The coaching update passes 38 automated tests. New coverage includes complete
 FEN validation, correct centipawn-loss perspective for Black, mate-aware review,
 legal MultiPV candidates from real Stockfish, retained opponent review after a

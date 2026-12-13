@@ -1,5 +1,7 @@
 # Validation evidence
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
 **Smoke test, not a strength estimate:** the archived 20-game/50 ms run below
 does not meet the new default of 40 games at 1 second per move. Its historical
 relative Elo values must not be interpreted as a current strength claim.

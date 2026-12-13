@@ -22,7 +22,7 @@ set "PYTHON_EXE=.venv\Scripts\python.exe"
 if errorlevel 1 goto fail
 "%PYTHON_EXE%" -m ensurepip --upgrade
 if errorlevel 1 goto fail
-"%PYTHON_EXE%" -m pip install -r requirements.txt
+"%PYTHON_EXE%" -m pip install -r requirements-dev.txt
 if errorlevel 1 goto fail
 if not exist engine\stockfish.exe (
     "%PYTHON_EXE%" tools\fetch_stockfish.py

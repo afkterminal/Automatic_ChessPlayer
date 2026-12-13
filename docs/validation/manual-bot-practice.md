@@ -1,5 +1,7 @@
 # Manual computer-bot practice
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
 The Chess.com computer-bot profile adds SAN move entry and automatically refreshed
 local coaching after each recorded move. Its keyboard and screen-capture paths
 are blocked independently of the advice/screen checkboxes. It needs neither an

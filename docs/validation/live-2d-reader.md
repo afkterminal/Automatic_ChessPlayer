@@ -1,5 +1,7 @@
 # Automatic calibrated 2D board reader
 
+Historical evidence for earlier revisions; current work is recorded in [the maintenance report](../maintenance-report.md).
+
 The live-screen computer-bot profile recognizes board images locally using
 starting-position sprite templates. No model/server is used by this path, and
 no keyboard input is emitted. Captures require the selected board region to be
