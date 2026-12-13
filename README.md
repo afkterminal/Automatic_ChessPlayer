@@ -6,6 +6,14 @@ to the generic x64 build so AVX2 is not required.
 
 ## Verify your download
 
+Clone with Git LFS installed (`git lfs install`), or download `starter.exe` from
+the GitHub file page or a Release; a clone without LFS gets a small pointer file
+instead of the exe. Only future executable versions use LFS; history is unchanged.
+GitHub currently includes 10 GiB storage and 10 GiB monthly download bandwidth
+on Free/Pro (the old 1 GB/1 GB allowance is outdated). Each roughly 85 MB download
+uses bandwidth, and each distinct version uses storage. Consider Release assets
+for distribution. See [current LFS billing](https://docs.github.com/en/billing/concepts/product-billing/git-lfs).
+
 Download `starter.exe.sha256` alongside `starter.exe` and run in PowerShell:
 
 ```powershell
